@@ -1,0 +1,62 @@
+# Meme Studio background removal
+
+Open **Quick Edit → + Add → Photo / Video → Background Remover**. The existing Meme Studio runs in the default browser on this PC. Keep Capture open until the export completes. The standalone Studio also has a **Background Remover** button on the gallery, local clip and editor screens.
+
+1. Choose a library video or import an MP4, MOV, WebM or MKV up to 4 GB. The import makes a local copy.
+2. Choose **Pick from video** and click the background, or use the colour swatch. Increase tolerance to remove more shades. Increase softness for smoother edges and spill removal for reflected colour. Scrub, play or compare with **Show original**. The checkerboard represents transparency.
+3. For ordinary footage of people, choose **Local AI · people** after the optional setup below. Scrub for a single-frame estimate. The export uses previous frames to stabilise the mask. It may miss fine hair, objects or people far from the camera.
+4. Select **WebM · VP9** for smaller overlays or **MOV · ProRes 4444** for a larger editing master. Choose **Save to meme library**. Wait for completion or cancel. The separate download link is optional.
+5. In **Photo / Video**, choose **Memes**. Select the new cutout and drag or resize it on the preview. Adjust its timeline duration as usual. Capture's media track mutes inserted clips. The standalone transparent file keeps audio, encoded as Opus for WebM or PCM for MOV.
+
+The library is at `%LOCALAPPDATA%\PulseMemeStudio\Library`. The remover processes the full source clip, independent of the existing flattened meme canvas, captions or background. An exported cutout can appear black in players that ignore alpha. Use Capture to check it against your footage. Browser playback depends on browser codec support. Scrubbing uses FFmpeg or local AI even for ProRes. During chroma playback the browser approximates the key at preview size. Paused frames use FFmpeg. Exports use the original dimensions and frame timestamps. Container and audio codec rounding can add a few milliseconds.
+
+## Windows update
+
+Close Capture and standalone Studio. Run each command separately. Stop on any error. If Git lists changed files, keep those edits safe before switching.
+
+```powershell
+Set-Location -LiteralPath 'C:\Users\lenno\Desktop\Pulse-Capture'
+```
+
+```powershell
+git status --short --branch
+```
+
+```powershell
+git fetch origin feature/meme-background-remover-20261215
+```
+
+```powershell
+git switch --track origin/feature/meme-background-remover-20261215
+```
+
+For subsequent updates on this feature branch use `git pull --ff-only`. Launch Capture with the usual Python environment.
+
+```powershell
+python .\pulse_capture.py
+```
+
+To run just the existing standalone Meme Studio, use the following command.
+
+```powershell
+python .\tools\meme_studio\studio.py
+```
+
+## Optional AI setup
+
+Chroma key uses Capture's FFmpeg and FFprobe. The Windows build tested here includes prores_ks, libvpx-vp9, libopus, colorkey, despill and alphamerge. AI additionally needs NumPy, PyAV and ONNX Runtime. Close the app and use the same Python environment you launch it with. The following one-time setup downloads the packages and verifies the official model's SHA-256 before saving it locally.
+
+```powershell
+python .\tools\meme_studio\setup_ai.py
+```
+
+For a compatible Windows GPU, choose `python .\tools\meme_studio\setup_ai.py --directml` instead in an environment without another ONNX Runtime distribution. Automatic mode prefers an installed CUDA or DirectML provider and falls back to CPU. Select CPU explicitly if necessary. Relaunch Capture or Studio. Setup needs internet access. The remover itself sends no video or frames off the PC. Existing online gallery search remains separate.
+
+The optional [Robust Video Matting MobileNetV3 model](https://github.com/PeterL1n/RobustVideoMatting/releases/tag/v1.0.0) comes from the [upstream GPL-3.0 project](https://github.com/PeterL1n/RobustVideoMatting/blob/master/LICENSE). Its weights and test footage are not bundled. Inference works at up to 1280 pixels on the longer side. FFmpeg applies the timestamped mask to the original video. Leave space for a temporary lossless mask and the output. Cancellation waits for the current inference step.
+
+## Verification
+
+- Tested a [real green-screen hair clip](https://github.com/kaltura/chroma-key-video/blob/main/test/assets/greenscreen-hair.mp4) at 1280 × 720, 24 fps, 4 seconds. Both outputs retained dimensions, rate and duration. Decoded alpha at 0.5 s was 0 in the background and 255 on the subject. Both had over 3,000 intermediate alpha pixels. Quick Edit preview and rendered MP4 showed the underlying blue video through both cutouts.
+- Tested offline CPU matting on [ordinary indoor footage](https://github.com/kishan3113/Aether/blob/main/fall_example_4.mp4) at 1280 × 720 and 30 fps. All 90 output frames had both foreground and background. Also checked AI WebM with audio. GPU execution was not tested.
+- Browser checks covered picking colour from the original, checkerboard display, progress, cancellation, restarting and saving a library copy. Automated tests also check alternate key colours, decoded audio, fractional frame rate, source preservation and reuse in Capture.
+- Set `PULSE_RUN_FFMPEG_TESTS=1` and `PULSE_RUN_UI_TESTS=1` to run integration checks. The optional CPU test uses `PULSE_PERSON_VIDEO` pointing to the indoor MP4 and the installed local model. Run `python -m pytest tests/test_meme_removal.py tests/test_meme_removal_ui.py -q`.

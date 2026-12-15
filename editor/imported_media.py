@@ -169,6 +169,16 @@ def resized_media(clip, factor, left, top, width, height):
     return with_media_position(candidate, left, top, width, height)
 
 
+def alpha_decoder(path):
+    """FFmpeg's native VP9 decoder discards WebM BlockAdditional alpha."""
+    if Path(path).suffix.lower() in ('.webm', '.mkv'):
+        with Path(path).open('rb') as stream:
+            header = stream.read(65536)
+        if b'V_VP9' in header and b'\x53\xc0\x81\x01' in header:
+            return ['-c:v', 'libvpx-vp9']
+    return []
+
+
 def add_media(args, graph, input_label, clips, width, height, *, sample_time=None, offset=0.0):
     """Composite media over an existing FFmpeg video label; return its output label.
 
@@ -196,7 +206,7 @@ def add_media(args, graph, input_label, clips, width, height, *, sample_time=Non
                          '-i', clip.path])
         else:
             seek = clip.source_in + (visible_from - clip.start)
-            args.extend(['-ss', f'{seek:.9f}', '-t', f'{remaining:.9f}',
+            args.extend([*alpha_decoder(clip.path), '-ss', f'{seek:.9f}', '-t', f'{remaining:.9f}',
                          '-i', clip.path])
         w, h = int(width), int(height)
         placement = media_bounds(clip, w, h)

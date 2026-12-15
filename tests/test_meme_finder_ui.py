@@ -1,6 +1,7 @@
 """Windows-only, opt-in native in-app sound discovery workflow (offline fixtures)."""
 import gc
 import os
+from tempfile import TemporaryDirectory
 from pathlib import Path
 from unittest.mock import patch
 import unittest
@@ -19,11 +20,12 @@ class MemeFinderUITests(unittest.TestCase):
 
     def setUp(self):
         gc.collect()
+        # The editor still reads sound durations while closing. Restore the
+        # library only after its cleanup callback has finished.
+        library = TemporaryDirectory()
+        self.addCleanup(library.cleanup)
+        self.enterContext(patch.dict(os.environ, PULSE_REACTION_LIBRARY=library.name))
         fixture.PulsePlanUITests.setUp(self)
-        self.library_patch = patch.dict(
-            os.environ, PULSE_REACTION_LIBRARY=str(self.folder / "meme-library"))
-        self.library_patch.start()
-        self.addCleanup(self.library_patch.stop)
 
     def test_search_preview_and_import_without_external_browser(self):
         item = dict(id="fixture.wav", name="Our own WTF shout",

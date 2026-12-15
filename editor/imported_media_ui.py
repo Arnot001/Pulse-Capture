@@ -1,6 +1,7 @@
 """Small, separate photo/video editor for Quick Edit's MEDIA timeline track."""
 from dataclasses import replace
 from pathlib import Path
+import os
 import tkinter as tk
 from tkinter import filedialog, ttk
 
@@ -27,8 +28,10 @@ class ImportedMediaDialog(tk.Toplevel):
         t.label(top, 'MEDIA TIMELINE', 18, t.TEXT, True).pack(side='left')
         t.button(top, 'ADD PHOTO', lambda: self.add('photo'), accent=True).pack(side='right', padx=(8, 0))
         t.button(top, 'ADD VIDEO', lambda: self.add('video')).pack(side='right')
+        t.button(top, 'MEMES', lambda: self.add('meme')).pack(side='right', padx=6)
         t.label(self, 'Select media on the preview to move or resize it. The MEDIA track controls duration.',
                 9, t.MUTED).pack(anchor='w', padx=18, pady=(0, 9))
+        t.button(self, 'BACKGROUND REMOVER', self.open_remover).pack(anchor='w', padx=18, pady=(0, 8))
 
         frame = tk.Frame(self, bg=t.BG)
         frame.pack(fill='both', expand=True, padx=18)
@@ -154,6 +157,14 @@ class ImportedMediaDialog(tk.Toplevel):
             self.items.see(index)
             self.select_clip()
 
+    def open_remover(self):
+        try:
+            from tools.meme_studio.studio import open_remover
+            open_remover()
+            self.message.configure(text='Save your cutout in Meme Studio, then choose MEMES here to add it.', fg=t.CYAN)
+        except (OSError, RuntimeError) as exc:
+            self.message.configure(text=str(exc), fg=t.RED)
+
     def add(self, kind):
         try:
             w = self.window
@@ -161,8 +172,13 @@ class ImportedMediaDialog(tk.Toplevel):
                 raise ValueError('Wait for export to finish.')
             choices = [('Photos', '*.png *.jpg *.jpeg *.webp')] if kind == 'photo' else [
                 ('Video clips', '*.mp4 *.mov *.mkv *.webm')]
+            options = {}
+            if kind == 'meme':
+                library = Path(os.environ.get('LOCALAPPDATA', Path.home())) / 'PulseMemeStudio' / 'Library'
+                if library.is_dir():
+                    options['initialdir'] = str(library)
             paths = filedialog.askopenfilenames(parent=self, title='Choose your own or licensed media',
-                                                 filetypes=choices)
+                                                 filetypes=choices, **options)
             if not paths:
                 return
             cues = list(w.edits.media_clips)
@@ -171,7 +187,8 @@ class ImportedMediaDialog(tk.Toplevel):
             for path in paths:
                 if len(cues) >= MAX_CLIPS:
                     raise ValueError(f'Maximum {MAX_CLIPS} media clips.')
-                clip = create_clip(w.backend.ffprobe, path, at, total)
+                clip = create_clip(w.backend.ffprobe, path, at, total,
+                                   'Picture in picture' if kind == 'meme' else 'Cutaway')
                 cues.append(clip)
                 at = min(total, clip.end)
             self._set_clips(cues, len(cues)-1)

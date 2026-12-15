@@ -35,6 +35,7 @@ try {
             $buildArgs += @('--add-binary', "$binaryPath;vendor")
         }
     }
+    $buildArgs += @('--add-data', 'tools/meme_studio/remover.html;tools/meme_studio')
     $buildArgs += @('--add-data', 'assets;assets', 'pulse_capture.py')
     & $Python @buildArgs
     if ($LASTEXITCODE -ne 0) { throw 'Application build failed.' }
