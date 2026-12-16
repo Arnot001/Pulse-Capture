@@ -122,6 +122,10 @@ class CaptureApp(tk.Tk):
         t.label(intro, 'Simple Windows screen recording. Saved straight to your PC.',
                 10, t.MUTED).pack(anchor='w', pady=(4, 0))
 
+        self.remover_button = t.button(body, 'BACKGROUND REMOVER  →', self.open_remover, accent=True)
+        self.remover_button.configure(state='disabled')
+        self.remover_button.pack(fill='x', pady=(0, 10))
+
         capture = t.Card(body, '01', 'CAPTURE SOURCE')
         capture.pack(fill='x', pady=(0, 10))
         self.capture_segments = t.Segments(capture.body, self.mode,
@@ -337,6 +341,7 @@ class CaptureApp(tk.Tk):
         self.refresh_button.configure(state='normal')
         self.record_button.configure(state='normal' if backend else 'disabled')
         self.quick_edit_button.configure(state='normal' if backend else 'disabled')
+        self.remover_button.configure(state='normal' if backend else 'disabled')
         if error:
             self.show_error(error)
         else:
@@ -401,6 +406,7 @@ class CaptureApp(tk.Tk):
 
     def lock_controls(self, locked):
         self.quick_edit_button.configure(state='normal' if self.backend and not locked else 'disabled')
+        self.remover_button.configure(state='normal' if self.backend and not locked else 'disabled')
         self.capture_segments.enable(not locked)
         self.fps_segments.enable(not locked)
         self.quality_combo.configure(state='disabled' if locked else 'readonly')
@@ -492,6 +498,15 @@ class CaptureApp(tk.Tk):
                                     parent=self)
         except (OSError, RuntimeError) as exc:
             messagebox.showerror('Privacy Desktop', str(exc), parent=self)
+
+    def open_remover(self):
+        if not self.backend or (self.recorder and self.recorder.busy):
+            return
+        try:
+            from tools.meme_studio.studio import open_remover
+            open_remover()
+        except (OSError, RuntimeError) as exc:
+            messagebox.showerror('Background Remover', str(exc), parent=self)
 
     def open_quick_edit(self):
         if not self.backend or (self.recorder and self.recorder.busy):

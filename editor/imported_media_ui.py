@@ -2,12 +2,31 @@
 from dataclasses import replace
 from pathlib import Path
 import os
+import re
 import tkinter as tk
 from tkinter import filedialog, ttk
 
 from ui import theme as t
 from .imported_media import create_clip, validate_clips, MAX_CLIPS, LAYOUTS
 from .models import format_time, parse_time
+
+
+def meme_library():
+    return Path(os.environ.get('LOCALAPPDATA', Path.home())) / 'PulseMemeStudio' / 'Library'
+
+
+def latest_cutout(folder):
+    candidates = []
+    if folder.is_dir():
+        for path in folder.iterdir():
+            if not re.fullmatch(r'.+-cutout-[0-9a-f]{8}\.(webm|mov)', path.name, re.IGNORECASE):
+                continue
+            try:
+                if path.is_file() and not path.is_symlink():
+                    candidates.append((path.stat().st_mtime_ns, path.name, path))
+            except FileNotFoundError:
+                continue
+    return max(candidates)[2] if candidates else None
 
 
 class ImportedMediaDialog(tk.Toplevel):
@@ -31,7 +50,10 @@ class ImportedMediaDialog(tk.Toplevel):
         t.button(top, 'MEMES', lambda: self.add('meme')).pack(side='right', padx=6)
         t.label(self, 'Select media on the preview to move or resize it. The MEDIA track controls duration.',
                 9, t.MUTED).pack(anchor='w', padx=18, pady=(0, 9))
-        t.button(self, 'BACKGROUND REMOVER', self.open_remover).pack(anchor='w', padx=18, pady=(0, 8))
+        remover_row = tk.Frame(self, bg=t.BG)
+        remover_row.pack(fill='x', padx=18, pady=(0, 8))
+        t.button(remover_row, 'BACKGROUND REMOVER', self.open_remover).pack(side='left')
+        t.button(remover_row, 'ADD LATEST CUTOUT', self.add_latest_cutout, accent=True).pack(side='left', padx=8)
 
         frame = tk.Frame(self, bg=t.BG)
         frame.pack(fill='both', expand=True, padx=18)
@@ -161,7 +183,7 @@ class ImportedMediaDialog(tk.Toplevel):
         try:
             from tools.meme_studio.studio import open_remover
             open_remover()
-            self.message.configure(text='Save your cutout in Meme Studio, then choose MEMES here to add it.', fg=t.CYAN)
+            self.message.configure(text='Remove the background, then click ADD LATEST CUTOUT here.', fg=t.CYAN)
         except (OSError, RuntimeError) as exc:
             self.message.configure(text=str(exc), fg=t.RED)
 
@@ -174,28 +196,45 @@ class ImportedMediaDialog(tk.Toplevel):
                 ('Video clips', '*.mp4 *.mov *.mkv *.webm')]
             options = {}
             if kind == 'meme':
-                library = Path(os.environ.get('LOCALAPPDATA', Path.home())) / 'PulseMemeStudio' / 'Library'
+                library = meme_library()
                 if library.is_dir():
                     options['initialdir'] = str(library)
             paths = filedialog.askopenfilenames(parent=self, title='Choose your own or licensed media',
                                                  filetypes=choices, **options)
             if not paths:
                 return
-            cues = list(w.edits.media_clips)
-            at = w.cuts.source_elapsed(w.position, w.trim) / w.edits.speed
-            total = self.total()
-            for path in paths:
-                if len(cues) >= MAX_CLIPS:
-                    raise ValueError(f'Maximum {MAX_CLIPS} media clips.')
-                clip = create_clip(w.backend.ffprobe, path, at, total,
-                                   'Picture in picture' if kind == 'meme' else 'Cutaway')
-                cues.append(clip)
-                at = min(total, clip.end)
-            self._set_clips(cues, len(cues)-1)
-            self.message.configure(text=f'Imported {len(paths)} file(s). Drag their MEDIA blocks to change timing.',
+            self.insert_paths(paths, kind)
+        except (ValueError, OSError) as exc:
+            self.message.configure(text=str(exc), fg=t.RED)
+
+    def add_latest_cutout(self):
+        try:
+            if self.window.exporter.busy or self.window.closing:
+                raise ValueError('Wait until export finishes before changing media.')
+            path = latest_cutout(meme_library())
+            if path is None:
+                raise ValueError('No saved cutout yet. Open Background Remover and remove a background first.')
+            self.insert_paths((str(path),), 'meme')
+            self.message.configure(text=f'Added {path.name}. Drag its MEDIA block to adjust timing. Overlay audio is muted.',
                                    fg=t.CYAN)
         except (ValueError, OSError) as exc:
             self.message.configure(text=str(exc), fg=t.RED)
+
+    def insert_paths(self, paths, kind):
+        w = self.window
+        cues = list(w.edits.media_clips)
+        at = w.cuts.source_elapsed(w.position, w.trim) / w.edits.speed
+        total = self.total()
+        for path in paths:
+            if len(cues) >= MAX_CLIPS:
+                raise ValueError(f'Maximum {MAX_CLIPS} media clips.')
+            clip = create_clip(w.backend.ffprobe, path, at, total,
+                               'Picture in picture' if kind == 'meme' else 'Cutaway')
+            cues.append(clip)
+            at = min(total, clip.end)
+        self._set_clips(cues, len(cues)-1)
+        self.message.configure(text=f'Imported {len(paths)} file(s). Drag their MEDIA blocks to change timing.',
+                               fg=t.CYAN)
 
     def apply(self):
         try:
