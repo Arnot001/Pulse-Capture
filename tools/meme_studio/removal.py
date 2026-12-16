@@ -236,13 +236,13 @@ class Job:
         self.process = None
         self.stopping = threading.Event()
 
-    def start(self, path, data, *, destination=None):
+    def start(self, path, data, *, destination=None, ranges=None):
         with self.lock:
             if self.info['state'] == 'running':
                 raise ValueError('An export is already running.')
             self.stopping.clear()
             self.info = {'state':'running','progress':0,'name':path.name,'phase':'Preparing'}
-            threading.Thread(target=self.run, args=(path,data,destination), daemon=True).start()
+            threading.Thread(target=self.run, args=(path,data,destination,ranges), daemon=True).start()
             return self.info.copy()
 
     def cancel(self):
@@ -281,14 +281,24 @@ class Job:
                     process.wait()
                 self.process = None
 
-    def run(self, path, data, destination=None):
+    def run(self, path, data, destination=None, ranges=None):
         try:
             image = path.suffix.lower() in IMAGE_FORMATS
             media = media_info(path)
             ext = data['format']
             boxes = regions(data)
             mode = data['mode']
-            if mode == 'region' and not boxes:
+            duration=media['duration']
+            if ranges is not None:
+                if image or not ranges:
+                    raise ValueError('Select a video range.')
+                previous=0
+                for a,b in ranges:
+                    if not 0<=previous<=a<b<=media['duration']+.15:
+                        raise ValueError('Invalid video trim.')
+                    previous=b
+                duration=sum(b-a for a,b in ranges)
+            if mode == 'region' and not boxes and ranges is None:
                 raise ValueError('Draw an erase area first.')
             if image and ext != 'png':
                 raise ValueError('Save still images as transparent PNG.')
@@ -309,22 +319,39 @@ class Job:
                     matting.mask_video(path, mask, data['device'], self, media['duration'])
                     start = 80
                     graph = apply_regions('[video][mask]alphamerge',data)
-                    command += ['-i',str(mask),'-filter_complex',
-                                '[0:v:0]split[video][ref];[1:v:0][ref]scale=rw:rh:flags=bicubic[mask];'
-                                + graph + '[out]', '-map','[out]']
+                    command += ['-i',str(mask)]
+                    graph = ('[0:v:0]split[video][ref];[1:v:0][ref]scale=rw:rh:flags=bicubic[mask];'
+                             + graph + '[out]')
                 elif mode in ('colour','region'):
                     filters = key_filter(data) if mode == 'colour' else 'format=rgba'
-                    command += ['-vf',apply_regions(filters,data),'-map','0:v:0']
+                    graph='[0:v:0]'+apply_regions(filters,data)+'[out]'
                 else:
                     raise ValueError('Choose a removal mode.')
+                if ranges and len(ranges)>1:
+                    # Join kept spans in memory, retaining alpha after keying.
+                    streams=[('v','[out]',''),('a','[0:a:0]','a')] if media['audio'] else [('v','[out]','')]
+                    maps=[]
+                    for kind,source,prefix in streams:
+                        graph+=f';{source}{prefix}split={len(ranges)}'+''.join(f'[{kind}{i}]' for i in range(len(ranges)))
+                        for i,(a,b) in enumerate(ranges):
+                            graph+=f';[{kind}{i}]{prefix}trim=start={a:.9f}:end={b:.9f},{prefix}setpts=PTS-STARTPTS[{kind}t{i}]'
+                        graph+=';'+''.join(f'[{kind}t{i}]' for i in range(len(ranges)))
+                        graph+=f'concat=n={len(ranges)}:v={int(kind=="v")}:a={int(kind=="a")}[{kind}join]'
+                        maps+=['-map',f'[{kind}join]']
+                    command+=['-filter_complex',graph,*maps]
+                else:
+                    command+=['-filter_complex',graph,'-map','[out]']
+                    if not image:command+=['-map','0:a?']
+                    if ranges:
+                        command+=['-ss',f'{ranges[0][0]:.9f}','-t',f'{duration:.9f}']
                 if not image:
-                    command += ['-map','0:a?', '-fps_mode','passthrough']
+                    command+=['-fps_mode','passthrough']
                 command += [*options,'-progress','pipe:1','-nostats',str(output)]
-                self.encode(command, media['duration'] or 1, start)
+                self.encode(command, duration or 1, start)
                 result = media_info(output)
                 if (sorted((result['width'],result['height'])) != sorted((media['width'],media['height'])) or
                         result['audio'] != media['audio'] or
-                        (not image and abs(result['duration']-media['duration']) > max(.15,2/media['fps']))):
+                        (not image and abs(result['duration']-duration) > max(.15,2/media['fps']))):
                     raise ValueError('Export did not preserve the source dimensions, duration or audio.')
                 with self.lock:
                     self.check()

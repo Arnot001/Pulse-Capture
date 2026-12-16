@@ -89,6 +89,39 @@ class RegionRenderTests(unittest.TestCase):
         # Existing browser default remains unchanged.
         self.assertEqual(struct.unpack('>II',bg.preview(portrait,data)[16:24]),(360,640))
 
+    def test_trim_and_key_in_one_job(self):
+        from editor.background_remover_ui import cutout_ranges
+        from editor.sequence import SourceClip
+        from editor.models import TrimRange
+        from editor.cuts import CutPlan,CutRange
+        from types import SimpleNamespace
+        clip=SourceClip('source',bg.probe_media(self.fp,self.src),.1,.9)
+        w=SimpleNamespace(sequence_ui=SimpleNamespace(clips=lambda:(clip,)),
+                          trim=TrimRange(.1,.7),cuts=CutPlan())
+        for ext in ('webm','mov'):
+            if ext=='mov':w.cuts=CutPlan((CutRange(.3,.5),))
+            ranges=cutout_ranges(w,(0,clip))
+            self.assertAlmostEqual(ranges[0][0],.2)
+            self.assertAlmostEqual(ranges[-1][1],.8)
+            folder=self.folder/ext
+            job=bg.Job()
+            job.run(self.src,dict(mode='colour',format=ext,colour='#00ff00',
+                    tolerance=18,softness=12,spill=50,regions=[[.25,.2,.5,.6]]),folder,ranges)
+            self.assertEqual(job.info['state'],'done',job.info)
+            dest=latest_cutout(folder)
+            self.assertEqual(list(folder.iterdir()),[dest])
+            self.assertAlmostEqual(bg.media_info(dest)['duration'],.6 if ext=='webm' else .4,delta=.04)
+            self.assertTrue(bg.media_info(dest)['audio'])
+            alpha=self.run_ff(*bg.inputs(dest),'-i',str(dest),'-frames:v','1','-vf','alphaextract',
+                              '-pix_fmt','gray','-f','rawvideo','pipe:1')
+            self.check_alpha(alpha,192,108,keyed=True)
+            if ext=='webm':
+                job.run(dest,dict(mode='region',format=ext),folder,((.1,.4),))
+                self.assertEqual(job.info['state'],'done',job.info)
+                alpha=self.run_ff(*bg.inputs(latest_cutout(folder)),'-i',str(latest_cutout(folder)),
+                                  '-frames:v','1','-vf','alphaextract','-pix_fmt','gray','-f','rawvideo','pipe:1')
+                self.check_alpha(alpha,192,108,keyed=True)
+
     def test_masks_in_both_video_formats_and_preserves_audio(self):
         source_bytes = self.src.read_bytes()
         for ext, mode in [('webm','colour'),('mov','region')]:

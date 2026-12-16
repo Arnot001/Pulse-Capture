@@ -67,6 +67,18 @@ def current_target(window):
     return clip.media.path,None,(idx,clip),at
 
 
+def cutout_ranges(window,target):
+    """Map visible portions of a timeline clip back to its source clock."""
+    index,clip=target
+    clips=window.sequence_ui.clips()
+    if not 0<=index<len(clips) or clips[index]!=clip:
+        raise ValueError('Video changed. Reopen Remove BG.')
+    _,start,end=list(positions(clips))[index]
+    return tuple((clip.start+max(start,r.start)-start,clip.start+min(end,r.end)-start)
+                 for r in window.cuts.kept_segments(window.trim)
+                 if min(end,r.end)>max(start,r.start))
+
+
 def replace_source_cutout(window,path,target):
     """Swap only the source reference; keep project clock and edits intact."""
     index,before=target
@@ -123,6 +135,8 @@ class BackgroundRemoverDialog(tk.Toplevel):
         self.note.pack(fill='x',pady=(0,5))
         self.progress=ttk.Progressbar(footer,maximum=100,mode='determinate')
         self.progress.pack(fill='x',pady=(0,6))
+        self.library_only=False
+        self.trim_button=t.button(footer,'SAVE TRIMMED CUTOUT',lambda:self.start(True),accent=True)
         self.apply_button=t.button(footer,'REMOVE & ADD TO VIDEO',self.start,accent=True)
         self.apply_button.pack(side='left',fill='x',expand=True)
         self.cancel_button=t.button(footer,'CLOSE',self.close)
@@ -189,7 +203,7 @@ class BackgroundRemoverDialog(tk.Toplevel):
         self.format_picker=ttk.Combobox(panel,textvariable=self.format,values=('WebM · VP9','MOV · ProRes 4444'),state='readonly')
         self.format_picker.pack(fill='x')
         t.label(panel,'Checkerboard = transparent.\nAudio is kept in the cutout.',9,t.MUTED,justify='left').pack(anchor='w',pady=(8,0))
-        self.widgets=(self.choose_button,self.scrub,self.show_button,self.picker,self.swatch,self.pick_button,
+        self.widgets=(self.trim_button,self.choose_button,self.scrub,self.show_button,self.picker,self.swatch,self.pick_button,
                       *self.sliders,self.erase_button,self.undo_button,self.clear_button,self.format_picker,self.apply_button)
         self.apply_button.configure(state='disabled')
         self.timer=self.after(75,self.poll)
@@ -227,6 +241,17 @@ class BackgroundRemoverDialog(tk.Toplevel):
         self.apply_button.configure(state='normal',text='REMOVE & REPLACE VIDEO' if source_target else 'REMOVE & REPLACE OVERLAY' if original else 'REMOVE & ADD TO VIDEO')
         self.format_picker.configure(state='disabled' if image else 'readonly')
         self.note.configure(text='Current video · transparent cutout will be saved and applied here.' if source_target else 'Adjust the mask, then add or replace the overlay directly.',fg=t.MUTED)
+        self.trim_button.pack_forget()
+        self.apply_button.configure(bg=t.CYAN,fg=t.BG)
+        if source_target and not image:
+            ranges=cutout_ranges(self.window,source_target)
+            if ranges and (len(ranges)>1 or ranges[0][0]>.0005 or ranges[0][1]<info['duration']-.0005):
+                self.trim_button.pack(side='left',before=self.apply_button,fill='x',expand=True,padx=(0,8))
+                self.apply_button.configure(text='REPLACE FULL SOURCE',bg=t.CONTROL,fg=t.TEXT)
+                seconds=sum(b-a for a,b in ranges)
+                self.note.configure(text=f'Save {seconds:.2f}s to the meme library at original speed. Your timeline stays unchanged.')
+                if source_target[1].cutout or (path.suffix.lower() in ('.webm','.mov') and '-cutout-' in path.stem):
+                    self.mode.set('Erase areas only')
         self.mode_changed()
 
     def settings(self,preview=False):
@@ -355,19 +380,22 @@ class BackgroundRemoverDialog(tk.Toplevel):
             self.mode_changed()
         self.cancel_button.configure(text='CANCEL PROCESSING' if busy else 'CLOSE')
 
-    def start(self):
+    def start(self,library_only=False):
         if self.running or not self.path:return
         try:
             if self.saved:
                 self.insert_at=output_time(self.window.position,self.window)
                 self.insert(self.saved);return
-            if self.mode.get()=='Erase areas only' and not self.regions:raise ValueError('Draw an erase area first.')
+            self.library_only=library_only
+            ranges=cutout_ranges(self.window,self.source_target) if library_only else None
+            if library_only and not ranges:raise ValueError('No part of this clip is inside the trim.')
+            if not library_only and self.mode.get()=='Erase areas only' and not self.regions:raise ValueError('Draw an erase area first.')
             at=output_time(self.window.position,self.window)
             if self.original is None and self.source_target is None and duration(self.window)-at<.02:raise ValueError('Move the playhead earlier before adding the cutout.')
             from .imported_media import MAX_CLIPS
             if self.original is None and self.source_target is None and len(self.window.edits.media_clips)>=MAX_CLIPS:raise ValueError(f'Maximum {MAX_CLIPS} media clips.')
             self.insert_at=at
-            self.job.start(self.path,self.settings(),destination=meme_library())
+            self.job.start(self.path,self.settings(),destination=meme_library(),ranges=ranges)
             self.set_busy(True)
             self.note.configure(text='Removing background locally…',fg=t.CYAN)
         except (ValueError,OSError,RuntimeError) as exc:self.note.configure(text=str(exc),fg=t.RED)
@@ -424,9 +452,14 @@ class BackgroundRemoverDialog(tk.Toplevel):
                 if self.closing_job:self.destroy();return
                 if status=='done':
                     self.saved=meme_library()/state['name']
+                    if self.library_only:
+                        self.window.note.configure(text=f'Saved {self.saved.name} · Use Add Latest Cutout on your background.',fg=t.GREEN)
+                        self.destroy()
+                        return
                     try:self.insert(self.saved);return
                     except (ValueError,OSError) as exc:
                         self.original=None;self.source_target=None
+                        self.trim_button.pack_forget()
                         self.apply_button.configure(text='ADD SAVED CUTOUT')
                         self.note.configure(text=f'Saved: {self.saved.name}. {exc}',fg=t.RED)
                 else:self.note.configure(text=state.get('error','Cancelled.'),fg=t.RED if status=='error' else t.MUTED)
