@@ -195,7 +195,7 @@ def build_export_command(ffmpeg, media, trim, output, edits=None, asset=None,
     width, height = edits.encoded_size(media)
     command = augment_export(args, edits, out_duration, width, height, edits.bands(media))
     if edits.sequence:
-        command[-1:-1] = ['-t',f'{out_duration:.9f}','-r','30','-fps_mode','cfr']
+        command[-1:-1] = ['-t',f'{out_duration:.9f}','-r',f'{media.fps:.9f}'.rstrip('0').rstrip('.'),'-fps_mode','cfr']
     return sequence_command(command,media,edits)
 
 

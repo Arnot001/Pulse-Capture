@@ -178,12 +178,14 @@ The prepared video is kept in the recording folder's **Image Project Sources**
 subfolder so saved editing projects can reopen it; keep that source file with
 your project. The finished edit exports to the normal recording folder by
 default, not to that subfolder. You can add memes, text, music and media in
-Quick Edit as usual. Click **Remove BG** on the Quick Edit tool rail to cut
-out a chosen photo/video and add it directly as movable media, or select an
-existing MEDIA overlay before clicking to replace it. The native tool saves
-the result to the meme library without opening a browser. Its preview
-supports frame scrubbing, colour picking and erase areas; the regular Quick
-Edit preview plays the inserted cutout and sound.
+Quick Edit as usual. Click **Remove BG** on the tool rail to open the current
+VIDEO clip directly (or a selected MEDIA overlay) at the current frame.
+Adjust the removal and click **Remove & Replace Video** to apply the transparent
+cutout without disturbing your edit timing. **Choose Another File** is optional
+for adding new movable media instead. The native tool saves a reusable
+transparent master to the meme library and retains audio. Normal Quick Edit
+MP4 and edited preview use black behind a transparent primary video; the saved
+WebM/MOV master retains genuine alpha. Ctrl+Z restores the original source.
 
 1. Click the timeline to scrub through the recording. The white line is the
    playhead; cyan handles mark the section to keep.

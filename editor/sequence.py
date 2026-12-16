@@ -12,6 +12,7 @@ class SourceClip:
     media: MediaInfo
     start: float
     end: float
+    cutout: bool = False  # Transparent asset; flatten only for opaque Quick Edit output.
 
     @classmethod
     def from_media(cls, media):
@@ -23,7 +24,16 @@ class SourceClip:
 
     def validate(self):
         if not isinstance(self.id,str) or not self.id: raise ValueError('Clip needs an identifier.')
-        TrimRange(self.start,self.end).validate(self.media)
+        if type(self.cutout) is not bool:raise ValueError('Invalid cutout setting.')
+        self.media.validate()
+        if self.cutout and self.end > self.media.duration:
+            # A few milliseconds of container rounding must not move existing
+            # project captions, music or cuts. The decoder pads the final frame.
+            if self.end-self.media.duration > max(.15,2/self.media.fps):
+                raise ValueError('Cutout duration does not match the original clip.')
+            TrimRange(self.start,min(self.end,self.media.duration)).validate(self.media)
+        else:
+            TrimRange(self.start,self.end).validate(self.media)
 
 
 def validate_sequence(clips, check_files=False):
@@ -48,7 +58,8 @@ def project_media(clips, canvas=None):
     validate_sequence(clips)
     first=canvas or clips[0].media
     return MediaInfo(clips[0].media.path,sum(c.duration for c in clips),first.width,first.height,
-                     30.0,any(c.media.has_audio for c in clips))
+                     first.fps if len(clips)==1 and clips[0].cutout else 30.0,
+                     any(c.media.has_audio for c in clips))
 
 
 def locate(clips, time):

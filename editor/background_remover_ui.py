@@ -11,6 +11,8 @@ from .edit_history import EditHistory, EditSnapshot
 from .imported_media import create_clip, validate_clips
 from .imported_media_ui import meme_library
 from .timeline_edits import duration, output_time
+from .sequence import locate, project_media, positions
+from .media import probe_media
 
 
 def cutout_edits(window, path, at, original=None):
@@ -41,6 +43,51 @@ def cutout_edits(window, path, at, original=None):
     return edits,index
 
 
+def current_target(window):
+    """Default to the selected overlay, selected VIDEO clip, or playhead source.
+
+    Never ask for a file on launch; another file is an explicit alternate action.
+    """
+    key=window.timeline.selected_key
+    idx=key[1] if key and key[0]=='media' else (
+        None if key and key[0]=='source' else getattr(window.video,'selected_media_index',None))
+    if idx is not None and 0<=idx<len(window.edits.media_clips):
+        cue=window.edits.media_clips[idx]
+        at=output_time(window.position,window)
+        elapsed=max(0,min(cue.duration,at-cue.start))
+        return Path(cue.path),(idx,cue),None,cue.source_in+elapsed
+    clips=window.sequence_ui.clips()
+    if key and key[0]=='source' and 0<=key[1]<len(clips):
+        idx=key[1]
+        clip,a,b=list(positions(clips))[idx]
+        at=clip.start+max(0,min(clip.duration,window.position-a))
+    else:
+        clip,at=locate(clips,max(0,min(window.position,sum(c.duration for c in clips))))
+        idx=clips.index(clip)
+    return clip.media.path,None,(idx,clip),at
+
+
+def replace_source_cutout(window,path,target):
+    """Swap only the source reference; keep project clock and edits intact."""
+    index,before=target
+    clips=window.sequence_ui.clips()
+    if not 0<=index<len(clips) or clips[index]!=before:
+        raise ValueError('The selected video changed while removing its background.')
+    fresh=probe_media(window.backend.ffprobe,path)
+    if (fresh.width,fresh.height,fresh.has_audio)!=(before.media.width,before.media.height,before.media.has_audio):
+        raise ValueError('The cutout does not match the source dimensions or audio.')
+    if abs(fresh.duration-before.media.duration)>max(.15,2/before.media.fps):
+        raise ValueError('The cutout duration does not match the source.')
+    replacement=replace(before,media=fresh,cutout=True)
+    replacement.validate()
+    seq=clips[:index]+(replacement,)+clips[index+1:]
+    edits=replace(window.edits,sequence=seq)
+    media=project_media(seq,window.media)
+    edits.validate(media)
+    window.cuts.validate_selection(media,window.trim)
+    return edits,index
+
+
 class BackgroundRemoverDialog(tk.Toplevel):
     MODES = {'Chroma key':'colour','AI people':'ai','Erase areas only':'region'}
 
@@ -57,7 +104,7 @@ class BackgroundRemoverDialog(tk.Toplevel):
         self.closed=False
         self.window.auto_children.add(self)
         self.protocol('WM_DELETE_WINDOW',self.close)
-        self.path=None;self.info=None;self.original=None
+        self.path=None;self.info=None;self.original=None;self.source_target=None
         self.regions=[];self.gesture=None;self.pick=False;self.erase=False
         self.picture=None;self.bounds=None
         self.job=removal.Job();self.running=False;self.closing_job=False;self.saved=None
@@ -70,7 +117,7 @@ class BackgroundRemoverDialog(tk.Toplevel):
         self.values={k:tk.DoubleVar(value=v) for k,v in (('tolerance',18),('softness',12),('spill',50))}
         self.time=tk.DoubleVar(value=0)
         footer=tk.Frame(self,bg=t.BG);footer.pack(side='bottom',fill='x',padx=14,pady=10)
-        self.note=t.label(footer,'Choose a photo or video to remove its background.',9,t.MUTED,wraplength=900,justify='left')
+        self.note=t.label(footer,'Adjust the background of the current video.',9,t.MUTED,wraplength=900,justify='left')
         self.note.pack(fill='x',pady=(0,5))
         self.progress=ttk.Progressbar(footer,maximum=100,mode='determinate')
         self.progress.pack(fill='x',pady=(0,6))
@@ -81,7 +128,7 @@ class BackgroundRemoverDialog(tk.Toplevel):
         top=tk.Frame(self,bg=t.BG);top.pack(fill='x',padx=14,pady=(12,4))
         self.name=t.label(top,'No media selected',11,t.TEXT,True)
         self.name.pack(side='left',fill='x',expand=True)
-        self.choose_button=t.button(top,'CHOOSE PHOTO / VIDEO',self.choose)
+        self.choose_button=t.button(top,'CHOOSE ANOTHER FILE',self.choose)
         self.choose_button.pack(side='right')
         body=tk.Frame(self,bg=t.BG);body.pack(fill='both',expand=True,padx=14,pady=4)
         body.columnconfigure(0,weight=1);body.columnconfigure(1,minsize=280)
@@ -135,13 +182,13 @@ class BackgroundRemoverDialog(tk.Toplevel):
                       *self.sliders,self.erase_button,self.undo_button,self.clear_button,self.format_picker,self.apply_button)
         self.apply_button.configure(state='disabled')
         self.timer=self.after(75,self.poll)
-        key=window.timeline.selected_key
-        idx=key[1] if key and key[0]=='media' else getattr(window.video,'selected_media_index',None)
-        if idx is not None and 0<=idx<len(window.edits.media_clips):
-            cue=window.edits.media_clips[idx]
-            self.load(Path(cue.path),(idx,cue))
-        else:
-            self.after_idle(self.choose)
+        self.load_current()
+
+    def load_current(self):
+        try:
+            path,original,source,at=current_target(self.window)
+            self.load(path,original,source,at)
+        except (ValueError,OSError) as exc:self.note.configure(text=str(exc),fg=t.RED)
 
     def choose(self):
         if self.closed or self.running:return
@@ -149,13 +196,13 @@ class BackgroundRemoverDialog(tk.Toplevel):
                  filetypes=[('Photos and videos','*.png *.jpg *.jpeg *.webp *.mp4 *.mov *.mkv *.webm')])
         if path:self.load(Path(path))
 
-    def load(self,path,original=None):
+    def load(self,path,original=None,source_target=None,initial=0):
         try:
-            if path.suffix.lower() not in self.engine.ASSET_FORMATS:raise ValueError('Choose supported photo or video media.')
+            if source_target is None and path.suffix.lower() not in self.engine.ASSET_FORMATS:raise ValueError('Choose supported photo or video media.')
             info=self.engine.media_info(path)
         except (ValueError,OSError,RuntimeError) as exc:
             self.note.configure(text=str(exc),fg=t.RED);return
-        self.path=path;self.info=info;self.original=original;self.regions=[];self.picture=None;self.bounds=None;self.saved=None
+        self.path=path;self.info=info;self.original=original;self.source_target=source_target;self.regions=[];self.picture=None;self.bounds=None;self.saved=None
         self.canvas.delete('all')
         self.pick=self.erase=False
         self.original_view.set(False)
@@ -164,11 +211,11 @@ class BackgroundRemoverDialog(tk.Toplevel):
         if image and self.mode.get()=='AI people':self.mode.set('Chroma key')
         self.scrub.configure(to=max(.001,info['duration']-1/max(info['fps'],1)))
         self.scrub.state(['disabled' if image else '!disabled'])
-        self.time.set(min(float(self.scrub.cget('to')),original[1].source_in) if original and not image else 0)
+        self.time.set(max(0,min(float(self.scrub.cget('to')),initial)) if not image else 0)
         self.name.configure(text=path.name[:68])
-        self.apply_button.configure(state='normal',text='REMOVE & REPLACE OVERLAY' if original else 'REMOVE & ADD TO VIDEO')
+        self.apply_button.configure(state='normal',text='REMOVE & REPLACE VIDEO' if source_target else 'REMOVE & REPLACE OVERLAY' if original else 'REMOVE & ADD TO VIDEO')
         self.format_picker.configure(state='disabled' if image else 'readonly')
-        self.note.configure(text='Adjust the mask, then add or replace the overlay directly.',fg=t.MUTED)
+        self.note.configure(text='Current video · transparent cutout will be saved and applied here.' if source_target else 'Adjust the mask, then add or replace the overlay directly.',fg=t.MUTED)
         self.mode_changed()
 
     def settings(self,preview=False):
@@ -298,9 +345,9 @@ class BackgroundRemoverDialog(tk.Toplevel):
                 self.insert(self.saved);return
             if self.mode.get()=='Erase areas only' and not self.regions:raise ValueError('Draw an erase area first.')
             at=output_time(self.window.position,self.window)
-            if self.original is None and duration(self.window)-at<.02:raise ValueError('Move the playhead earlier before adding the cutout.')
+            if self.original is None and self.source_target is None and duration(self.window)-at<.02:raise ValueError('Move the playhead earlier before adding the cutout.')
             from .imported_media import MAX_CLIPS
-            if self.original is None and len(self.window.edits.media_clips)>=MAX_CLIPS:raise ValueError(f'Maximum {MAX_CLIPS} media clips.')
+            if self.original is None and self.source_target is None and len(self.window.edits.media_clips)>=MAX_CLIPS:raise ValueError(f'Maximum {MAX_CLIPS} media clips.')
             self.insert_at=at
             self.job.start(self.path,self.settings(),destination=meme_library())
             self.set_busy(True)
@@ -310,11 +357,23 @@ class BackgroundRemoverDialog(tk.Toplevel):
     def insert(self,path):
         w=self.window
         if w.closing or w.exporter.busy:raise ValueError('Cutout saved; wait for the current export before adding.')
-        proposed,index=cutout_edits(w,path,self.insert_at,self.original)
+        if self.source_target is not None:
+            proposed,index=replace_source_cutout(w,path,self.source_target)
+        else:
+            proposed,index=cutout_edits(w,path,self.insert_at,self.original)
         before=EditSnapshot(w.trim,w.cuts,w.edits)
         if w.timeline_history is None or w.timeline_history.current!=before:w.timeline_history=EditHistory(before)
         w.stop_play();w.edits=proposed
         w.timeline_history.record(EditSnapshot(w.trim,w.cuts,w.edits))
+        if self.source_target is not None:
+            w.sequence_ui.restore_media()
+            w.timeline.selected_key=('source',index)
+            w.video.select_media(None,notify=False)
+            w.update_trim(w.trim)
+            w.request_frame()
+            w.note.configure(text=f'Background removed · meme library: {Path(path).name} · Ctrl+Z to undo.',fg=t.GREEN)
+            self.destroy()
+            return
         w.timeline.selected_key=('media',index)
         w.update_timeline()
         if w.media_dialog and not w.media_dialog.closed:w.media_dialog.refresh(index)
@@ -349,7 +408,7 @@ class BackgroundRemoverDialog(tk.Toplevel):
                     self.saved=meme_library()/state['name']
                     try:self.insert(self.saved);return
                     except (ValueError,OSError) as exc:
-                        self.original=None
+                        self.original=None;self.source_target=None
                         self.apply_button.configure(text='ADD SAVED CUTOUT')
                         self.note.configure(text=f'Saved: {self.saved.name}. {exc}',fg=t.RED)
                 else:self.note.configure(text=state.get('error','Cancelled.'),fg=t.RED if status=='error' else t.MUTED)

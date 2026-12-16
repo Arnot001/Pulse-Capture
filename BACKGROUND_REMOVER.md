@@ -2,17 +2,20 @@
 
 ## Directly inside Quick Edit
 
-Click **Remove BG** in Quick Edit's left tool rail. Choose a photo or video
-or select a MEDIA overlay first to work on that clip directly. Pick the screen
-colour, adjust tolerance/softness/spill, or draw erase rectangles. Scrub to
-inspect individual frames on the transparent checkerboard; optional local AI
-people removal is available for video. Click **Remove & Add to Video** (or
-**Remove & Replace Overlay**). The cutout is saved into the meme library and
-automatically put onto the timeline with its sound. Replacing a clip keeps
-its position, timing, source-in and audio settings, subject to codec duration
-rounding. Ctrl+Z undoes the timeline insertion/replacement. Source files and
-the primary video background remain unchanged. No browser or extra file picker
-is needed after choosing the source.
+Click **Remove BG** in Quick Edit's left tool rail. The currently selected
+VIDEO clip or the clip under the playhead is loaded automatically at the
+current frame; if you select a MEDIA overlay instead, that overlay is loaded.
+Pick the screen colour, adjust tolerance/softness/spill, or draw erase
+rectangles. Scrub to inspect individual frames on the transparent checkerboard;
+optional local AI people removal is available for video.
+
+Click **Remove & Replace Video** (or **Remove & Replace Overlay**). The
+transparent master is saved into the meme library with audio and the active
+clip is replaced without disturbing project timing, cuts, captions or music.
+Normal Quick Edit playback and MP4 exports show black behind transparent
+primary video; the saved WebM/MOV retains genuine alpha. **Choose Another File**
+is optional if you want to add a different photo/video as a new overlay
+instead. Ctrl+Z restores the previous clip. Source files are never overwritten.
 
 ## Standalone background removal
 

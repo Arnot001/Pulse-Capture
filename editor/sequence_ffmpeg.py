@@ -7,6 +7,7 @@ one filter thread. No source or intermediate media is written.
 import re
 from pathlib import Path
 from .sequence import positions, validate_sequence
+from .imported_media import alpha_decoder
 
 
 def sequence_command(command, media, edits, *, still=False):
@@ -57,14 +58,29 @@ def sequence_command(command, media, edits, *, still=False):
             tail[at+1]=f'{int(index)+len(parts)-1}:{rest}'
     inputs=[];normal=[]
     width,height=(media.width+1)//2*2,(media.height+1)//2*2
+    rate=f'{media.fps:.9f}'.rstrip('0').rstrip('.')
     for index,(clip,source,length) in enumerate(parts):
-        inputs+=['-threads','1','-ss',f'{source:.9f}','-t',f'{length:.9f}','-i',str(clip.media.path)]
+        # Only cutout clips can extend by container rounding; ensure a still
+        # seek in that last fraction can obtain a frame for tpad to replicate.
+        if clip.cutout:source=min(source,max(0,clip.media.duration-1/clip.media.fps))
+        decoder=alpha_decoder(clip.media.path) if clip.cutout and used['v'] else []
+        inputs+=['-threads','1',*decoder,'-ss',f'{source:.9f}','-t',f'{length:.9f}','-i',str(clip.media.path)]
         if used['v']:
-            normal.append(f'[{index}:v:0]setpts=PTS-STARTPTS,fps=30,'
+            # Normal MP4/preview is opaque. Composite the actual cutout alpha on
+            # black before normal edits, rather than discarding alpha and showing
+            # the original green RGB pixels. The library master retains alpha.
+            label=f'seqcut{index}' if clip.cutout else f'seqv{index}'
+            alpha_format='format=rgba,' if clip.cutout else ''
+            pad_colour='black@0' if clip.cutout else '0x101820'
+            normal.append(f'[{index}:v:0]setpts=PTS-STARTPTS,fps={rate},'
                 f'scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2,'
-                f'pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=0x101820,setsar=1,'
+                f'{alpha_format}pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color={pad_colour},setsar=1,'
                 f'tpad=stop_mode=clone:stop_duration={length:.9f},trim=duration={length:.9f},'
-                f'settb=AVTB,setpts=PTS-STARTPTS[seqv{index}]')
+                f'settb=AVTB,setpts=PTS-STARTPTS[{label}]')
+            if clip.cutout:
+                normal.append(f'color=c=black:s={width}x{height}:r={rate}:d={length:.9f},settb=AVTB[seqmatte{index}]')
+                normal.append(f'[seqmatte{index}][{label}]overlay=shortest=1:format=yuv420,'
+                              f'setsar=1,settb=AVTB,setpts=PTS-STARTPTS[seqv{index}]')
         if used['a']:
             audio=(f'[{index}:a:0]asetpts=PTS-STARTPTS,aresample=48000:async=1:first_pts=0,'
                    'aformat=sample_fmts=fltp:channel_layouts=stereo,apad' if clip.media.has_audio else

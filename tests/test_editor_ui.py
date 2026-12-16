@@ -78,18 +78,28 @@ class EditorUITests(unittest.TestCase):
         # Test the native tool button, not the browser or intermediate media panel.
         with patch.dict(os.environ,LOCALAPPDATA=str(self.folder)), \
              patch.object(removal,'backend',return_value=w.backend), \
-             patch('editor.background_remover_ui.filedialog.askopenfilename',return_value=str(self.source)):
+             patch('editor.background_remover_ui.filedialog.askopenfilename') as picker:
+            prior=w.trim
             w.remover_button.invoke()
             native=w.remover_dialog
             self.pump_until(lambda:native.picture is not None)
+            picker.assert_not_called()
+            self.assertEqual(native.path,self.source)
             native.apply_button.invoke()
-            self.pump_until(lambda:native.closed and bool(w.edits.media_clips),timeout=60)
-            clip=w.edits.media_clips[0]
-            self.assertEqual(clip.layout,'Picture in picture')
-            self.assertTrue(Path(clip.path).is_file())
-            self.assertIn('PulseMemeStudio',clip.path)
-            self.assertNotEqual(clip.path,str(self.source))
+            self.pump_until(lambda:native.closed and bool(w.edits.sequence),timeout=60)
+            clip=w.edits.sequence[0]
+            self.assertTrue(clip.cutout)
+            self.assertTrue(clip.media.path.is_file())
+            self.assertIn('PulseMemeStudio',str(clip.media.path))
+            self.assertNotEqual(clip.media.path,self.source)
+            self.assertEqual(w.trim,prior)
+            self.assertEqual(w.edits.media_clips,())
             self.assertTrue(w.edits.text.enabled)
+            w.undo_timeline()
+            self.assertFalse(w.edits.sequence)
+            self.assertEqual(w.media.path,self.source)
+            w.redo_timeline()
+            self.assertTrue(w.edits.sequence[0].cutout)
 
     def test_tools_crop_drag_trim_brand_export_and_small_window(self):
         w = self.window
