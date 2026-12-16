@@ -19,8 +19,8 @@ class CaptionDialog(tk.Toplevel):
         self.window=window
         self.title('Timed captions')
         self.configure(bg=t.BG)
-        self.geometry(f'{min(940,self.winfo_screenwidth()-60)}x{min(700,self.winfo_screenheight()-90)}')
-        self.minsize(800,570);self.transient(window)
+        self.geometry(f'{min(940,self.winfo_screenwidth()-60)}x{min(840,self.winfo_screenheight()-90)}')
+        self.minsize(800,570);self.resizable(True,True)
         self._loading=True;self._live_id=None;self._dragging=False
         self._bindtag=f'CaptionDrag{id(self)}'
         window.video.bindtags((self._bindtag,)+window.video.bindtags())
@@ -50,7 +50,7 @@ class CaptionDialog(tk.Toplevel):
         self.preview.bind('<B1-Motion>',self.drag_preview)
         t.label(left,'Drag the preview to position text',9,t.MUTED).pack(anchor='w',pady=4)
         self.input=tk.Text(left,height=3,bg=t.CONTROL,fg=t.TEXT,insertbackground=t.CYAN,wrap='word',undo=True)
-        self.input.pack(fill='x',pady=4);self.input.bind('<KeyRelease>',lambda _:self.refresh_preview())
+        self.input.pack(fill='x',pady=4);self.preview.watch_text(self.input)
         fields=tk.Frame(left,bg=t.BG);fields.pack(fill='x',pady=4)
         for column,(label,var) in enumerate((('Start',self.start),('End',self.end))):
             fields.columnconfigure(column,weight=1)

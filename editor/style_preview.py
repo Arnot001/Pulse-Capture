@@ -15,6 +15,15 @@ class StylePreview(tk.Canvas):
         self.bind('<Configure>',lambda _:self.refresh())
         self.bind('<Destroy>',lambda e:self.close() if e.widget is self else None)
 
+    def watch_text(self,editor):
+        # Includes paste, mouse edits, undo and redo without refreshing on arrow keys.
+        def modified(_):
+            if editor.edit_modified():
+                editor.edit_modified(False)
+                self.refresh()
+        editor.edit_modified(False)
+        editor.bind('<<Modified>>',modified,add='+')
+
     def refresh(self):
         if self.closed:return
         self.token+=1
@@ -34,9 +43,15 @@ class StylePreview(tk.Canvas):
         except (ValueError,tk.TclError) as exc:self.error(str(exc))
 
     def error(self,message):
-        self.photo=None;self.delete('all')
+        self.delete('warning')
+        if self.photo is not None:
+            self.create_rectangle(0,0,self.winfo_width(),42,fill=t.PANEL,outline='',tags='warning')
+            self.create_text(10,21,text=message,fill=t.TEXT,anchor='w',width=max(120,self.winfo_width()-20),
+                             font=(t.FONT,-12),tags='warning')
+            return
+        self.delete('all')
         self.create_text(self.winfo_width()/2,self.winfo_height()/2,text=message,fill=t.MUTED,
-                         width=max(120,self.winfo_width()-24),font=(t.FONT,-12))
+                         width=max(120,self.winfo_width()-24),font=(t.FONT,-12),tags='warning')
 
     def poll(self):
         self.timer=None

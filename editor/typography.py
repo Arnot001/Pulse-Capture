@@ -117,19 +117,21 @@ def caption_layout(width, height, text, style):
         raise ValueError('Caption highlight must occur in its text.')
     factor = min(width,height)/1080
     size = max(12,round(style.font_size*factor))
+    # Keep explicit breaks. Automatic wrapping may use more than three
+    # rows, especially on portrait footage. Fit the block to the frame.
     usable = width*.78
-    # Wrap before reducing size; reserve room for the pop/shake and outline.
-    columns = max(4,int(usable/(size*.72)))
-    lines = []
-    for line in text.split('\n'):
-        lines.extend(textwrap.wrap(line,columns,break_long_words=True) or [''])
-    while len(lines)>3 and size>max(12,round(48*factor)):
-        size -= 1
+    while True:
         columns = max(4,int(usable/(size*.72)))
-        lines = textwrap.wrap(' '.join(text.split()),columns) or ['']
-    if len(lines)>3:
-        raise ValueError('Caption is too long for a readable safe area; shorten it.')
-    return size, lines
+        lines = []
+        for line in text.split('\n'):
+            lines.extend(textwrap.wrap(line,columns,break_long_words=True) or [''])
+        if len(lines)*size*1.3 <= height*.68 and len(lines)<=9:
+            return size,lines
+        if size<=12:
+            if len(lines)*size*1.3 <= height*.9:
+                return size,lines
+            raise ValueError('Text exceeds the frame height. Shorten the caption.')
+        size -= 1
 
 
 def styled_filter(width, height, caption, style, resources, intervals, sample_time=None, bands=None):

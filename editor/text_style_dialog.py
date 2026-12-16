@@ -13,9 +13,9 @@ from .edit_history import EditHistory, EditSnapshot
 class TextStyleDialog(tk.Toplevel):
     def __init__(self,window):
         super().__init__(window)
-        self.window=window;self.title('Text / style');self.configure(bg=t.BG);self.transient(window)
+        self.window=window;self.title('Text / style');self.configure(bg=t.BG);self.resizable(True,True)
         self.closed=False;window.auto_children.add(self)
-        self.geometry(f'{min(900,self.winfo_screenwidth()-60)}x{min(640,self.winfo_screenheight()-90)}')
+        self.geometry(f'{min(900,self.winfo_screenwidth()-60)}x{min(840,self.winfo_screenheight()-90)}')
         self.minsize(800,540)
         footer=tk.Frame(self,bg=t.BG);footer.pack(side='bottom',fill='x',padx=14,pady=10)
         self.note=t.label(footer,'Type your text, style it, then add it directly to the video.',9,t.MUTED,wraplength=820)
@@ -34,14 +34,13 @@ class TextStyleDialog(tk.Toplevel):
         t.label(left,'Drag the preview to position text',9,t.MUTED).pack(anchor='w',pady=4)
         self.input=tk.Text(left,height=3,wrap='word',bg=t.CONTROL,fg=t.TEXT,insertbackground=t.CYAN,undo=True)
         self.input.pack(fill='x',pady=4);self.input.insert('1.0',window.edits.text.text)
-        self.input.bind('<KeyRelease>',lambda _:self.preview.refresh())
+        self.preview.watch_text(self.input)
         self.position=tk.StringVar(value=window.edits.text.position)
         panel,inner=scrollable_styles(body);panel.grid(row=0,column=1,sticky='nsew')
         initial=window.edits.text.style or CaptionStyle(font_family='Segoe UI',font_size=round(TEXT_SIZES[window.edits.text.size]*1080),
             bold=False,outline=0,shadow=0,animation='none',background_enabled=True)
         self.styles=StyleControls(inner,self.position,self.preview.refresh,initial,bool(window.edits.comedy_bands))
         self.styles.pack(fill='x')
-        if window.edits.text.style is None:self.styles.enabled.set(False)
         self.preview.refresh();self.protocol('WM_DELETE_WINDOW',self.destroy)
         self.input.focus_set()
 

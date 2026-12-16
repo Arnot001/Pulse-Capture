@@ -214,11 +214,19 @@ class EditOptions:
 
         if self.text.enabled:
             width, height = self.output_size_unchecked(media)
-            text_geometry(width, height, self.text)
+            if self.text.style is None:
+                text_geometry(width, height, self.text)
+            else:
+                from .typography import caption_layout
+                caption_layout(width,height,self.text.text,self.text.style)
         for caption in self.text.captions:
             if caption.end > media.duration + .0005:
                 raise ValueError('Keep captions inside the source video.')
             width, height = self.output_size_unchecked(media)
+            if caption.style is not None:
+                from .typography import caption_layout
+                caption_layout(width,height,caption.text,caption.style)
+                continue
             text_geometry(width, height, TextOverlay(True, caption.text, self.text.size,
                           caption.position, safe_area=self.text.safe_area))
 
