@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 from pathlib import Path
 import re
+from functools import lru_cache
 import textwrap
 from .reactions import finite
 from .caption_fonts import safe_family, stage_family
@@ -119,6 +120,51 @@ def literal(value):
     return value.replace('\\','＼').replace('{','｛').replace('}','｝')
 
 
+@lru_cache(maxsize=32)
+def _metrics(family,bold,italic):
+    from .caption_fonts import installed_fonts,resolve_family
+    files=installed_fonts().get(resolve_family(family),())
+    if not files:return None
+    def score(item):
+        name=item[1].lower()
+        return (('bold' in name)==bold)+(('italic' in name or 'oblique' in name)==italic)
+    try:
+        from PIL import ImageFont
+        return ImageFont.truetype(max(files,key=score)[0],128)
+    except (ImportError,OSError,ValueError):
+        return None
+
+
+@lru_cache(maxsize=4096)
+def _advance(font,char):
+    return font.getlength(char)/sum(font.getmetrics())
+
+
+def _wrap_pixels(text,font,limit):
+    lines=[]
+    for paragraph in text.split('\n'):
+        row=''
+        used=0
+        space=_advance(font,' ')
+        for word in paragraph.split():
+            length=sum(_advance(font,c) for c in word)
+            if row and used+space+length>limit:
+                lines.append(row)
+                row,used='',0
+            if row:
+                row+=' '
+                used+=space
+            for char in word:
+                step=_advance(font,char)
+                if row and used+step>limit+1e-6:
+                    lines.append(row)
+                    row,used='',0
+                row+=char
+                used+=step
+        lines.append(row)
+    return lines
+
+
 def caption_layout(width, height, text, style):
     style.validate()
     if style.highlight and style.highlight not in text:
@@ -132,11 +178,16 @@ def caption_layout(width, height, text, style):
     # Preserve legacy wrapping for unchanged styles. Wider boxes use the
     # average glyph advance rather than reserving a capital letter per space.
     advance = .72 if style.box_width==78 and style.max_lines==9 else (.56 if style.bold else .51)
+    font=None if advance==.72 else _metrics(style.font_family,style.bold,style.italic)
+    scale=.9 if style.theme in ('Cinematic','Clean News','Minimal') else 1
     while True:
         columns = max(4,int(usable/(size*advance)))
-        lines = []
-        for line in text.split('\n'):
-            lines.extend(textwrap.wrap(line,columns,break_long_words=True) or [''])
+        if font:
+            lines=_wrap_pixels(text,font,usable/(size*scale))
+        else:
+            lines = []
+            for line in text.split('\n'):
+                lines.extend(textwrap.wrap(line,columns,break_long_words=True) or [''])
         if len(lines)*size*1.3 <= height*.68 and len(lines)<=row_limit:
             return size,lines
         if size<=12:
@@ -144,6 +195,30 @@ def caption_layout(width, height, text, style):
                 return size,lines
             raise ValueError('Text exceeds the frame height. Shorten the caption.')
         size -= 1
+
+
+def caption_anchor(width,height,position,style,size,lines,bands=None):
+    factor=min(width,height)/1080
+    align = {'left':1,'centre':2,'right':3}[style.alignment]
+    x = {'left':width*.11,'centre':width*.5,'right':width*.89}[style.alignment]
+    y = height*.12 if position=='Top' else height*.78 if position=='Bottom' else height*.5
+    anchor = align+6 if position=='Top' else align if position=='Bottom' else align+3
+    # Offsets use frame fractions, so preview and export produce the same placement.
+    x = max(width*.07, min(width*.93, x+width*style.x_offset))
+    y = max(height*.07, min(height*.93, y+height*style.y_offset))
+    # Account for the whole text block, stroke and animation travel at frame edges.
+    padding = (max(style.outline, abs(style.shadow_x), abs(style.shadow_y), 8)+8)*factor
+    text_w = min(width*.8, max(len(line) for line in lines)*size*.72)
+    text_h = len(lines)*size*1.3
+    left = x if style.alignment == 'left' else x-text_w if style.alignment == 'right' else x-text_w/2
+    top = y if position == 'Top' else y-text_h if position == 'Bottom' else y-text_h/2
+    x += max(padding, min(width-padding-text_w, left))-left
+    y += max(padding, min(height-padding-text_h, top))-top
+    if style.free_position and not bands:
+        # The pointer sets the actual centre, including at the canvas edges.
+        x,y=width*(.5+style.x_offset),height*(.5+style.y_offset)
+        anchor=align+3
+    return x,y,anchor
 
 
 def styled_filter(width, height, caption, style, resources, intervals, sample_time=None, bands=None):
@@ -156,25 +231,7 @@ def styled_filter(width, height, caption, style, resources, intervals, sample_ti
         phrase = [literal(word) for word in style.highlight.split()]
         pattern = r'(?:\s|\\N)+'.join(re.escape(word) for word in phrase)
         rendered = re.sub(pattern, lambda match: r'{\c'+ass_colour(style.highlight_colour)+'}'+match[0]+r'{\c'+ass_colour(style.colour)+'}', rendered)
-    align = {'left':1,'centre':2,'right':3}[style.alignment]
-    x = {'left':width*.11,'centre':width*.5,'right':width*.89}[style.alignment]
-    y = height*.12 if caption.position=='Top' else height*.78 if caption.position=='Bottom' else height*.5
-    anchor = align+6 if caption.position=='Top' else align if caption.position=='Bottom' else align+3
-    # Offsets use frame fractions, so preview and export produce the same placement.
-    x = max(width*.07, min(width*.93, x+width*style.x_offset))
-    y = max(height*.07, min(height*.93, y+height*style.y_offset))
-    # Account for the whole text block, stroke and animation travel at frame edges.
-    padding = (max(style.outline, abs(style.shadow_x), abs(style.shadow_y), 8)+8)*factor
-    text_w = min(width*.8, max(len(line) for line in lines)*size*.72)
-    text_h = len(lines)*size*1.3
-    left = x if style.alignment == 'left' else x-text_w if style.alignment == 'right' else x-text_w/2
-    top = y if caption.position == 'Top' else y-text_h if caption.position == 'Bottom' else y-text_h/2
-    x += max(padding, min(width-padding-text_w, left))-left
-    y += max(padding, min(height-padding-text_h, top))-top
-    if style.free_position and not bands:
-        # The pointer sets the actual centre, including at the canvas edges.
-        x,y=width*(.5+style.x_offset),height*(.5+style.y_offset)
-        anchor=align+3
+    x,y,anchor = caption_anchor(width,height,caption.position,style,size,lines,bands)
     clip = ''
     if bands:
         from .comedy_layout import fit_caption

@@ -48,7 +48,8 @@ class CaptionDialog(tk.Toplevel):
         self.position=tk.StringVar(value='Bottom')
         self.preview=StylePreview(left,window,self.preview_draft);self.preview.pack(fill='both',expand=True)
         self.preview.bind('<B1-Motion>',self.drag_preview)
-        t.label(left,'Drag text anywhere · edges may clip',9,t.MUTED).pack(anchor='w',pady=4)
+        hint='Drag within the bands' if window.edits.comedy_bands else 'Drag to move · sides wrap · corners scale'
+        t.label(left,hint,9,t.MUTED).pack(anchor='w',pady=4)
         self.input=tk.Text(left,height=3,bg=t.CONTROL,fg=t.TEXT,insertbackground=t.CYAN,wrap='word',undo=True)
         self.input.pack(fill='x',pady=4);self.preview.watch_text(self.input)
         fields=tk.Frame(left,bg=t.BG);fields.pack(fill='x',pady=4)
@@ -65,6 +66,8 @@ class CaptionDialog(tk.Toplevel):
         if window.edits.comedy_bands:initial=replace(initial,font_size=104)
         self.styles=StyleControls(inner,self.position,self.style_changed,initial,bool(window.edits.comedy_bands))
         self.styles.pack(fill='x')
+        if not window.edits.comedy_bands:
+            self.preview.edit_box(self.styles,self.input)
         self.style_vars=self.styles.variables;self.style_enabled=self.styles.enabled;self.theme=self.styles.theme
         self.picker=self.styles.picker
         self.refresh();self._loading=False;self.refresh_preview()

@@ -1,5 +1,5 @@
 """Shared everyday typography controls; specialist values stay behind Advanced."""
-from dataclasses import asdict
+from dataclasses import asdict, replace
 import tkinter as tk
 from tkinter import ttk, colorchooser, simpledialog
 from ui import theme as t
@@ -20,6 +20,12 @@ def style_values(values,theme):
     for key in ('font_size','outline','shadow','shadow_x','shadow_y','box_width','max_lines'):values[key]=int(values[key])
     for key in ('band_width','band_y','background_opacity','x_offset','y_offset','shadow_opacity'):values[key]=float(values[key])
     style=CaptionStyle(theme=theme,**values);style.validate();return style
+
+
+def keep_layout(preset,current):
+    keys=('box_width','max_lines','font_size','alignment','x_offset','y_offset',
+          'free_position','band_width','band_y')
+    return replace(preset,**{key:getattr(current,key) for key in keys})
 
 
 class StyleControls(tk.Frame):
@@ -218,7 +224,17 @@ class StyleControls(tk.Frame):
 
     def choose_preset(self,_=None):
         name=self.preset.get();data=load_style_library()
-        self.set_style(CaptionStyle(**data['presets'][name]) if name in data['presets'] else theme_style(name))
+        chosen=CaptionStyle(**data['presets'][name]) if name in data['presets'] else theme_style(name)
+        try:
+            current=self.read_style()
+        except ValueError as exc:
+            self.status.configure(text=str(exc),fg=t.RED)
+            return
+        if current:
+            chosen=keep_layout(chosen,current)
+            if name in data["presets"]:
+                chosen=replace(chosen,font_size=data["presets"][name].get("font_size",current.font_size))
+        self.set_style(chosen)
         self.preset.set(name)
 
     def save_preset(self):
