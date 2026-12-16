@@ -1,4 +1,4 @@
-"""Audible Quick Edit preview: play source audio + music without rendering video.
+"""Audible Quick Edit preview: play source, overlays and music without rendering video.
 
 FFmpeg decodes only the audio kept by Trim/Cut, applies clip speed and volumes,
 and produces PCM. PyAudioWPatch sends that PCM to the current Windows output.
@@ -11,6 +11,7 @@ import time
 
 from capture.ffmpeg_backend import process_options
 from .cuts import CutPlan
+from .imported_media import add_media_audio, ffprobe_for, has_edit_audio
 from .music import resolve_music_path
 from .music_mix import input_loops, filters as soundtrack_filters, duck
 from .polish import audio_tempo_filters
@@ -29,7 +30,8 @@ def audio_preview_command(ffmpeg, media, source_position, trim, cuts=None,
     trim.validate(media)
     cuts.validate_selection(media, trim)
     edits.validate(media)
-    if not media.has_audio and not edits.music.enabled and not edits.sounds and not edits.narration and not edits.commentary_clips:
+    ffprobe = ffprobe_for(ffmpeg)
+    if not has_edit_audio(media, edits, ffprobe):
         return None
     start = cuts.snap_position(source_position, trim)
     remaining = tuple((max(start, part.start), part.end)
@@ -83,6 +85,7 @@ def audio_preview_command(ffmpeg, media, source_position, trim, cuts=None,
         label = 'source' if media.has_audio else 'music'
         graph.append(f'[{label}]anull[aout]')
     result = 'aout' if media.has_audio or edits.music.enabled else None
+    result = add_media_audio(args, graph, result, edits.media_clips, duration, ffprobe, output_offset)
     if edits.sounds:
         from .reactions import add_sounds
         result = add_sounds(args, graph, result, edits.sounds, duration, output_offset)
@@ -98,7 +101,9 @@ def audio_preview_command(ffmpeg, media, source_position, trim, cuts=None,
              '-t', f'{duration:.9f}', '-ac', '2', '-ar', str(SAMPLE_RATE),
              '-c:a', 'pcm_s16le', '-f', 's16le', 'pipe:1']
     from .sequence_ffmpeg import sequence_command
-    return sequence_command(args,media,edits)
+    # A silent source sequence has no audio stream to concatenate. Its
+    # imported audio, music and cues already use the project output clock.
+    return sequence_command(args,media,edits) if media.has_audio else args
 
 
 class AudioPlayback:
@@ -144,7 +149,7 @@ class AudioPlayback:
             self._audio_failed = False
             self._play_requested_at = time.monotonic()
             self._pending = (position, trim, cuts, edits) if (
-                self.media.has_audio or edits.music.enabled or edits.sounds or edits.narration or edits.commentary_clips) else None
+                has_edit_audio(self.media, edits, ffprobe_for(self.ffmpeg))) else None
             if self._pending and (self._worker is None or not self._worker.is_alive()):
                 self._worker = threading.Thread(
                     target=self._run, daemon=True, name='Pulse edit audio output')
@@ -246,7 +251,7 @@ class AudioPlayback:
                 code = process.wait(timeout=2)
                 if code:
                     raise RuntimeError('Editor audio decoding failed. '
-                                       'Check source or music file.')
+                                       'Check source, imported video or music file.')
         except Exception as exc:
             if not cancel.is_set():
                 with self._lock:

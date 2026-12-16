@@ -235,8 +235,9 @@ def augment_export(args, edits, duration, width, height, bands=None):
     inputs = ['-i']*args.count('-i')
     initial = len(inputs)
     if edits.media_clips:
-        from .imported_media import add_media
+        from .imported_media import add_media, add_media_audio, ffprobe_for
         video = add_media(inputs, graph, video.strip('[]'), edits.media_clips, width, height)
+        audio = add_media_audio(inputs, graph, audio, edits.media_clips, duration, ffprobe_for(args[0]))
     video = add_visuals(inputs, graph, video.strip('[]'), edits.overlays, width, height, bands=bands)
     if edits.sounds:
         audio = add_sounds(inputs, graph, audio, edits.sounds, duration)
@@ -246,7 +247,7 @@ def augment_export(args, edits, duration, width, height, bands=None):
     if edits.commentary_clips:
         from .commentary import add_commentary
         audio = add_commentary(inputs, graph, audio, edits.commentary_clips, duration)
-    if edits.sounds or edits.narration or edits.commentary_clips:
+    if audio:
         if '-an' in args:
             args.remove('-an')
         if '-c:a' not in args:

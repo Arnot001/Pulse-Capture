@@ -17,6 +17,7 @@ from .models import TrimRange, format_time, parse_time
 from .preview import Preview
 from .playback_preview import PlaybackPreview
 from .audio_preview import AudioPlayback
+from .imported_media import has_edit_audio
 from .timeline import Timeline
 from .edit_history import EditHistory, EditSnapshot
 from .timeline_edits import blocks as timeline_blocks, duration as timeline_duration, change_timing, remove_blocks
@@ -1166,7 +1167,7 @@ class EditorWindow(tk.Toplevel):
         if self._waiting_for_play_frame:return self.play_anchor_elapsed
         delta = time.monotonic() - self.play_started
         if (self.audio_on.get() and self.audio_player and
-                (self.media.has_audio or self.edits.music.enabled or self.edits.sounds)):
+                has_edit_audio(self.media, self.edits, self.backend.ffprobe)):
             audio_delta = self.audio_player.elapsed()
             if audio_delta is None:
                 # Wait for device/decoder startup: video must not get ahead.
@@ -1308,8 +1309,7 @@ class EditorWindow(tk.Toplevel):
                 self.media = media
                 self.video.media = media
                 self.preview_note.configure(
-                    text='Original + music audio preview' if media.has_audio
-                    else 'No source audio · Add music to hear a soundtrack')
+                    text='Source, overlay and soundtrack audio preview')
                 self.preview = Preview(self.backend.ffmpeg, media)
                 self.playback = PlaybackPreview(self.backend.ffmpeg, media)
                 self.audio_player = AudioPlayback(self.backend.ffmpeg, media)

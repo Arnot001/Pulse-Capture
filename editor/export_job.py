@@ -8,6 +8,7 @@ import threading
 import time
 from capture.ffmpeg_backend import process_options, validate_output, validate_audio_coverage
 from .cuts import CutPlan
+from .imported_media import has_edit_audio
 from .ffmpeg_export import build_export_command
 from .filenames import reserve_export
 from .music import resolve_music_path
@@ -89,6 +90,7 @@ class ExportJob:
                 music_path = resolve_music_path(edits.music)
                 self._check_cancel()
             reservation = reserve_export(media.path, folder)
+            expect_audio = has_edit_audio(media, edits, self.backend.ffprobe)
             command = build_export_command(self.backend.ffmpeg, media, trim, reservation.partial, edits,
                                            text_resources=resources, cuts=cuts, music_path=music_path)
             process = self._popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -108,13 +110,13 @@ class ExportJob:
             if process.returncode:
                 raise RuntimeError('The video could not be exported.\n' + '\n'.join(log)[-1600:])
             self.events.put(ExportEvent('validating', .99, 'Checking your exported video…'))
-            info = self._validator(self.backend.ffprobe, reservation.partial, media.has_audio or edits.music.enabled or bool(edits.sounds) or bool(edits.narration))
+            info = self._validator(self.backend.ffprobe, reservation.partial, expect_audio)
             duration = float(info['format']['duration'])
             if abs(duration - out_duration) > max(.15, 2 / media.fps):
                 raise RuntimeError('The exported length did not match your selection. The original is unchanged.')
             # A valid MP4 can still contain 19 seconds of audio alongside
             # 31 seconds of video. Prevent an unsynced export being approved.
-            if (media.has_audio or edits.music.enabled or bool(edits.sounds) or bool(edits.narration)) and info.get('streams'):
+            if expect_audio and info.get('streams'):
                 validate_audio_coverage(info)
             warning = ''
             if self.verify_short:
@@ -123,7 +125,7 @@ class ExportJob:
                     'validating', .99,
                     'Decoding complete Short and checking audio and black frames…'))
                 verification = verify_short(self.backend, reservation.partial, out_duration,
-                                            media.has_audio or edits.music.enabled or bool(edits.sounds) or bool(edits.narration), self._cancel)
+                                            expect_audio, self._cancel)
                 intervals = verification.get('black_intervals', [])
                 if intervals:
                     start, end = intervals[0]

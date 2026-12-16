@@ -7,7 +7,7 @@ import tkinter as tk
 from tkinter import filedialog, ttk
 
 from ui import theme as t
-from .imported_media import create_clip, validate_clips, MAX_CLIPS, LAYOUTS
+from .imported_media import create_clip, validate_clips, MAX_CLIPS, LAYOUTS, clip_has_audio
 from .models import format_time, parse_time
 
 
@@ -35,7 +35,7 @@ class ImportedMediaDialog(tk.Toplevel):
         self.window = window
         self.closed = False
         self.title('PULSE // CAPTURE — PHOTOS & VIDEO')
-        self.geometry('790x590')
+        self.geometry('790x630')
         self.minsize(650, 500)
         self.configure(bg=t.BG)
         self.transient(window)
@@ -97,6 +97,22 @@ class ImportedMediaDialog(tk.Toplevel):
                      insertbackground=t.CYAN, relief='flat',
                      font=(t.MONO, -14)).pack(fill='x', ipady=5, pady=(4, 0))
 
+        audio_row = tk.Frame(controls, bg=t.PANEL)
+        audio_row.grid(row=3, column=0, columnspan=3, sticky='ew', padx=8, pady=(0, 9))
+        self.audio_enabled = tk.BooleanVar(value=True)
+        self.audio_volume = tk.StringVar(value='100')
+        self.audio_check = tk.Checkbutton(audio_row, text='OVERLAY SOUND ON',
+            variable=self.audio_enabled, bg=t.PANEL, fg=t.TEXT, selectcolor=t.CONTROL,
+            activebackground=t.PANEL, activeforeground=t.TEXT, font=(t.FONT, -11))
+        self.audio_check.pack(side='left', padx=(0, 15))
+        t.label(audio_row, 'VOLUME %', 9, t.MUTED, True).pack(side='left', padx=(0, 6))
+        self.audio_entry = tk.Entry(audio_row, textvariable=self.audio_volume,
+            bg=t.CONTROL, fg=t.TEXT, insertbackground=t.CYAN, relief='flat',
+            font=(t.MONO, -14), width=6)
+        self.audio_entry.pack(side='left', ipady=4)
+        self.audio_check.configure(state='disabled')
+        self.audio_entry.configure(state='disabled')
+
         buttons = tk.Frame(self, bg=t.BG)
         buttons.pack(fill='x', padx=18, pady=(11, 0))
         t.button(buttons, 'APPLY CHANGES', self.apply, accent=True).pack(side='left')
@@ -104,7 +120,7 @@ class ImportedMediaDialog(tk.Toplevel):
         t.button(buttons, 'SEEK TO CLIP', self.seek_clip).pack(side='left')
         t.button(buttons, 'CLOSE', self.close).pack(side='right')
         self.message = t.label(
-            self, 'All times are on the edited output timeline. Imported video is muted in this first version.',
+            self, 'Video audio is on by default. Select a clip to mute or change its volume, then Apply Changes.',
             9, t.MUTED, wraplength=740, justify='left')
         self.message.pack(fill='x', padx=18, pady=(9, 14))
         self.refresh()
@@ -150,6 +166,8 @@ class ImportedMediaDialog(tk.Toplevel):
             self.select_clip()
         else:
             self.window.video.select_media(None, notify=False)
+            self.audio_check.configure(state='disabled')
+            self.audio_entry.configure(state='disabled')
 
     def chosen_index(self):
         indices = self.items.curselection()
@@ -166,6 +184,12 @@ class ImportedMediaDialog(tk.Toplevel):
         self.vars['duration'].set(format_time(cue.duration))
         self.vars['source_in'].set(format_time(cue.source_in))
         self.layout.set(cue.layout)
+        self.audio_enabled.set(cue.audio_enabled)
+        self.audio_volume.set(f'{cue.audio_volume * 100:g}')
+        available = clip_has_audio(cue, self.window.backend.ffprobe)
+        self.audio_check.configure(state='normal' if available else 'disabled',
+                                   text='OVERLAY SOUND ON' if available else 'NO SOURCE AUDIO')
+        self.audio_entry.configure(state='normal' if available else 'disabled')
         self.window.video.select_media(self.chosen_index(), notify=False)
         for key in ('x', 'y', 'scale'):
             self.vars[key].set(f'{getattr(cue, key) * 100:.1f}')
@@ -216,7 +240,7 @@ class ImportedMediaDialog(tk.Toplevel):
             if path is None:
                 raise ValueError('No saved cutout yet. Open Background Remover and remove a background first.')
             self.insert_paths((str(path),), 'meme')
-            audio_note = '' if path.suffix.lower() == '.png' else ' Overlay audio is muted.'
+            audio_note = ' Overlay sound is on if the file contains audio.' if path.suffix.lower() != '.png' else ''
             self.message.configure(text=f'Added {path.name}. Drag its MEDIA block to adjust timing.{audio_note}',
                                    fg=t.CYAN)
         except (ValueError, OSError) as exc:
@@ -250,11 +274,13 @@ class ImportedMediaDialog(tk.Toplevel):
                 x = float(self.vars['x'].get()) / 100
                 y = float(self.vars['y'].get()) / 100
                 size = float(self.vars['scale'].get()) / 100
+                volume = float(self.audio_volume.get()) / 100
             except ValueError as exc:
-                raise ValueError('Enter numeric X, Y and Size percentages.') from exc
+                raise ValueError('Enter numeric X, Y, Size and Volume percentages.') from exc
             cues[index] = replace(original, start=start, end=start + length,
                                   source_in=source_in, layout=self.layout.get(),
-                                  x=x, y=y, scale=size)
+                                  x=x, y=y, scale=size, audio_enabled=self.audio_enabled.get(),
+                                  audio_volume=volume)
             self._set_clips(cues, index)
             self.message.configure(text='Media timing updated. The original file was not modified.', fg=t.CYAN)
         except (ValueError, IndexError) as exc:

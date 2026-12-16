@@ -1,11 +1,14 @@
 """Local photo/video cutaways on the edited output-time clock.
 
-Media references are never moved, modified, copied, or uploaded. Imported videos
-are deliberately muted in Phase A: the source recording's audio remains intact.
+Media references are never moved, modified, copied, or uploaded. Imported video
+audio follows the same output-time interval as its picture.
 """
 from dataclasses import dataclass, replace
+from functools import lru_cache
 import json
 import math
+import os
+import shutil
 from pathlib import Path
 
 from capture.ffmpeg_backend import run
@@ -33,6 +36,9 @@ class MediaClip:
     scale: float = 0.38  # Fraction of output width/height available to media
     source_width: int = 0
     source_height: int = 0
+    has_audio: bool | None = None  # Older projects probe this on use.
+    audio_enabled: bool = True
+    audio_volume: float = 1.0
 
     @property
     def duration(self):
@@ -70,6 +76,13 @@ class MediaClip:
                 self.source_width < 0 or self.source_height < 0 or
                 bool(self.source_width) != bool(self.source_height)):
             raise ValueError('Invalid imported media dimensions.')
+        if self.has_audio is not None and type(self.has_audio) is not bool:
+            raise ValueError('Invalid imported media audio metadata.')
+        if type(self.audio_enabled) is not bool:
+            raise ValueError('Invalid imported media audio switch.')
+        if (type(self.audio_volume) not in (int, float) or
+                not math.isfinite(self.audio_volume) or not 0 <= self.audio_volume <= 2):
+            raise ValueError('Overlay volume must be between 0 and 200%.')
         if self.source_in < 0:
             raise ValueError('Source start cannot be negative.')
         if self.kind == 'photo' and self.source_in != 0:
@@ -97,6 +110,7 @@ def create_clip(ffprobe, path, start, total, layout='Cutaway'):
     if not file.is_file():
         raise ValueError('Selected media file does not exist.')
     source_width = source_height = 0
+    has_audio = False
     if ext in PHOTO_EXTENSIONS:
         kind, source_duration = 'photo', 0.0
         result = run([str(ffprobe), '-v', 'error', '-select_streams', 'v:0',
@@ -114,6 +128,7 @@ def create_clip(ffprobe, path, start, total, layout='Cutaway'):
         kind = 'video'
         media = probe_media(ffprobe, file)
         source_duration = media.duration
+        has_audio = media.has_audio
         source_width, source_height = media.width, media.height
     else:
         raise ValueError('Choose a PNG, JPG, WEBP, MP4, MOV, MKV or WEBM file.')
@@ -121,7 +136,7 @@ def create_clip(ffprobe, path, start, total, layout='Cutaway'):
         raise ValueError('Move the playhead earlier to leave room for this clip.')
     length = min(5.0, total - start, source_duration if kind == 'video' else total)
     clip = MediaClip(str(file), kind, float(start), float(start + length), 0.0, source_duration,
-                     layout, source_width=source_width, source_height=source_height)
+                     layout, source_width=source_width, source_height=source_height, has_audio=has_audio)
     clip.validate(total)
     return clip
 
@@ -228,3 +243,76 @@ def add_media(args, graph, input_label, clips, width, height, *, sample_time=Non
                      f'repeatlast=0:format=auto{enable}[{output}]')
         current = output
     return current
+
+
+def ffprobe_for(ffmpeg):
+    """Locate the paired probe using the same override as the capture backend."""
+    sibling = Path(ffmpeg).with_name('ffprobe.exe' if os.name == 'nt' else 'ffprobe')
+    return os.environ.get('PULSE_FFPROBE') or (str(sibling) if sibling.is_file()
+                                                else shutil.which('ffprobe') or str(sibling))
+
+
+@lru_cache(maxsize=128)
+def _legacy_audio(ffprobe, path, mtime, size):
+    # Existing projects predate has_audio. Cache by file identity, not playhead.
+    return probe_media(ffprobe, path).has_audio
+
+
+def clip_has_audio(clip, ffprobe):
+    if clip.kind != 'video':
+        return False
+    if clip.has_audio is not None:
+        return clip.has_audio
+    path = Path(clip.path)
+    stat = path.stat()
+    return _legacy_audio(str(ffprobe), str(path), stat.st_mtime_ns, stat.st_size)
+
+
+def audible_media(clips, ffprobe):
+    return tuple(c for c in clips if c.audio_enabled and c.audio_volume > 0
+                 and clip_has_audio(c, ffprobe))
+
+
+def add_media_audio(args, graph, input_label, clips, duration, ffprobe, offset=0):
+    """Mix imported audio on the output clock, including silent lead/tail.
+
+    Audio-only input seeks use the same source-in and elapsed time as video.
+    Independent audio inputs don't decode the overlay picture a second time.
+    """
+    clips = audible_media(clips, ffprobe)
+    if not clips:
+        return input_label
+    labels = []
+    for index, clip in enumerate(clips):
+        visible_from = max(offset, clip.start)
+        length = min(offset + duration, clip.end) - visible_from
+        if length <= 0:
+            continue
+        seek = clip.source_in + visible_from - clip.start
+        stream = args.count('-i')
+        args.extend(['-vn', '-ss', f'{seek:.9f}', '-t', f'{length:.9f}', '-i', clip.path])
+        label = f'mediaaudio{index}'
+        delay = round((visible_from - offset) * 48000)
+        graph.append(f'[{stream}:a:0]aresample=48000:async=1:first_pts=0,'
+                     f'aformat=sample_fmts=fltp:channel_layouts=stereo,'
+                     f'asetpts=PTS-STARTPTS,atrim=duration={length:.9f},'
+                     f'volume={clip.audio_volume:g},adelay={delay}S:all=1[{label}]')
+        labels.append(label)
+    if input_label:
+        graph.append(f'[{input_label}]aresample=48000,'
+                     'aformat=sample_fmts=fltp:channel_layouts=stereo,'
+                     f'apad,atrim=duration={duration:.9f}[mediabed]')
+    else:
+        graph.append(f'anullsrc=r=48000:cl=stereo,atrim=duration={duration:.9f}[mediabed]')
+    if labels:
+        graph.append('[mediabed]' + ''.join(f'[{label}]' for label in labels) +
+                     f'amix=inputs={len(labels)+1}:duration=first:dropout_transition=0:normalize=0,'
+                     f'alimiter=limit=0.95:level=false:latency=true,atrim=duration={duration:.9f}[mediamix]')
+        return 'mediamix'
+    return 'mediabed'
+
+
+def has_edit_audio(media, edits, ffprobe):
+    """Shared playback/validation audio decision, including overlays on photos."""
+    return bool(media.has_audio or edits.music.enabled or edits.sounds or edits.narration
+                or edits.commentary_clips or audible_media(edits.media_clips, ffprobe))

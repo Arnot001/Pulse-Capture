@@ -154,10 +154,11 @@ locations and are never edited, moved, or uploaded.
   separately so mouse gestures cannot conflict.
 - The edited preview, continuous playback and MP4 export share the same
   compositor. Times follow the output after trim, cuts and speed changes.
-- In Phase A, imported video clips are **silent**; the original recording's
-  soundtrack, music and AI voiceover are unaffected. Image/video placement,
-  fades, crop, imported clip audio and full insert/append editing are later
-  features.
+- Imported video clips play their own audio by default, including transparent
+  WebM/MOV memes on still-image projects. Select a clip in Photos / Video to
+  change **OVERLAY SOUND ON** or **VOLUME %** (0–200%), then Apply Changes.
+  Sound follows the clip's start, duration and source-in point and mixes with
+  source audio, music and other audio layers in preview and MP4 export.
 - Avoid more than a few simultaneous videos on a low-spec laptop. A maximum
   of 16 imported clips is enforced. Keep imported files at their current
   paths until export finishes.
@@ -186,7 +187,7 @@ Quick Edit as usual. Editing opens in a separate window.
    **Reset** restores the full clip. Invalid ranges display a clear explanation.
 3. Use **Play / Pause / Stop** to preview the selection. Pause freezes the
    position; Play resumes; Stop returns to trim start. **SOUND ON** previews
-   source audio and your selected soundtrack through Windows speakers/headphones.
+   source audio, imported video sound and your selected soundtrack through Windows speakers/headphones.
    **MUTED** silences just editor playback, not export. Preview audio follows
    Trim, Cut, clip speed and the Music volume settings. Requires optional
    PyAudioWPatch (install via setup-audio.ps1); video frames remain sampled,

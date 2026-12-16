@@ -35,7 +35,7 @@ class MediaTimelineTests(unittest.TestCase):
         return replace(MediaClip(str(self.photo), 'photo', 2., 5.), **kwargs)
 
     def video_clip(self, **kwargs):
-        return replace(MediaClip(str(self.video), 'video', 4., 7., 1., 12.), **kwargs)
+        return replace(MediaClip(str(self.video), 'video', 4., 7., 1., 12., has_audio=False), **kwargs)
 
     def test_photo_import_probes_dimensions_and_limits_duration(self):
         response = SimpleNamespace(returncode=0, stdout='{"streams":[{"width":800,"height":500}]}')
@@ -46,11 +46,14 @@ class MediaTimelineTests(unittest.TestCase):
         self.assertEqual(clip.layout, 'Cutaway')
         self.assertEqual((clip.source_width, clip.source_height), (800, 500))
 
-    def test_video_import_checks_duration_and_ignores_imported_audio(self):
+    def test_video_import_checks_duration_and_enables_imported_audio(self):
         with patch('editor.imported_media.probe_media', return_value=MediaInfo(self.video, 3., 800, 450, 25, True)):
             clip = create_clip('ffprobe', self.video, 5., 20.)
         self.assertEqual((clip.start, clip.end, clip.source_duration), (5., 8., 3.))
         self.assertEqual(clip.kind, 'video')
+        self.assertTrue(clip.has_audio)
+        self.assertTrue(clip.audio_enabled)
+        self.assertEqual(clip.audio_volume, 1.0)
         self.assertEqual((clip.source_width, clip.source_height), (800, 450))
 
     def test_rejects_missing_files_invalid_source_ranges_and_output_bounds(self):
@@ -165,7 +168,9 @@ class MediaTimelineTests(unittest.TestCase):
 
     def test_media_size_position_validation(self):
         for changes in (dict(x=-.1),dict(y=2),dict(scale=0),dict(scale=2),
-                        dict(x=float('nan')),dict(source_width=-10)):
+                        dict(x=float('nan')),dict(source_width=-10),
+                        dict(audio_volume=-1),dict(audio_volume=3),
+                        dict(audio_volume=float('nan')),dict(audio_enabled=1)):
             with self.subTest(changes=changes):
                 with self.assertRaises(ValueError):
                     self.photo_clip(**changes).validate(20)
