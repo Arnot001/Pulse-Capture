@@ -85,6 +85,25 @@ class EditorUITests(unittest.TestCase):
             self.pump_until(lambda:native.picture is not None)
             picker.assert_not_called()
             self.assertEqual(native.path,self.source)
+            self.assertEqual(tuple(map(int,native.resizable())),(1,1))
+            self.assertFalse(native.transient())
+            native.geometry('780x540')
+            self.pump_until(lambda:native.winfo_width()==780 and native.bounds is not None
+                            and native.picture.width()<=native.canvas.winfo_width()-4
+                            and not native.preview_active and not native.debounce)
+            small=native.bounds[2:]
+            if native.tk.call('tk','windowingsystem')=='win32':
+                native.state('zoomed')
+                self.pump_until(lambda:native.state()=='zoomed' and not native.preview_active
+                                and not native.debounce and native.bounds[2]>small[0])
+                native.state('normal')
+            else:
+                native.geometry('1000x700')
+            self.pump_until(lambda:not native.preview_active and not native.debounce)
+            # Coordinates refer to the same source location at any window size.
+            from types import SimpleNamespace
+            x,y,width,height=native.bounds
+            self.assertEqual(native.point(SimpleNamespace(x=x+width/2,y=y+height/2)),(.5,.5))
             native.apply_button.invoke()
             self.pump_until(lambda:native.closed and bool(w.edits.sequence),timeout=60)
             clip=w.edits.sequence[0]

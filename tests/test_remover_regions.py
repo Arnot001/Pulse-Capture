@@ -3,6 +3,7 @@ import io
 import os
 from pathlib import Path
 import shutil
+import struct
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
@@ -67,6 +68,26 @@ class RegionRenderTests(unittest.TestCase):
             self.assertLess(raw[0],8)
         else:
             self.assertGreater(raw[0],245)
+
+    def test_preview_fits_small_and_maximised_viewports(self):
+        # Real vertical footage, with the same mask at both viewport sizes.
+        portrait=self.folder/'portrait.mp4'
+        self.run_ff(self.ff,'-v','error','-i',str(self.src),'-vf','transpose=1',
+                    '-c:v','libx264','-an',str(portrait))
+        data=dict(mode='colour',time=.2,colour='#00ff00',tolerance=18,softness=12,
+                  spill=50,regions=[[.2,.2,.5,.5]])
+        for size in ((650,440),(1450,820)):
+            frame=bg.preview(portrait,data,size=size)
+            w,h=struct.unpack('>II',frame[16:24])
+            self.assertEqual(h,size[1])
+            self.assertAlmostEqual(w/h,108/192,delta=.005)
+            alpha=self.run_ff(self.ff,'-v','error','-i','pipe:0','-vf','alphaextract',
+                              '-pix_fmt','gray','-f','rawvideo','pipe:1',input=frame)
+            self.assertLess(alpha[0],8)
+            self.assertLess(alpha[int(.4*h)*w+int(.4*w)],8)
+            self.assertGreater(alpha[int(.55*h)*w+int(.55*w)],245)
+        # Existing browser default remains unchanged.
+        self.assertEqual(struct.unpack('>II',bg.preview(portrait,data)[16:24]),(360,640))
 
     def test_masks_in_both_video_formats_and_preserves_audio(self):
         source_bytes = self.src.read_bytes()

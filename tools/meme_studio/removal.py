@@ -179,7 +179,11 @@ def inputs(path):
             '-protocol_whitelist','file,pipe', *alpha_decoder(path)]
 
 
-def preview(path, data):
+def preview(path, data, *, size=None):
+    # Native Quick Edit fits previews to its available viewport. Preserve the
+    # existing browser preview size and bound memory on very large displays.
+    width,height=(960,640) if size is None else tuple(max(2,min(1920,int(x))) for x in size)
+    scale=f"scale={width}:{height}:force_original_aspect_ratio=decrease:flags=bilinear,format=rgba"
     with preview_slot:
         at = number(data, 'time', 86400*7)
         image = path.suffix.lower() in IMAGE_FORMATS
@@ -189,13 +193,14 @@ def preview(path, data):
             mask = region_filter(data)
             from . import matting
             raw = matting.preview(path, at, data['device'], backend().ffmpeg)
-            if not mask:
+            if not mask and size is None:
                 return raw
+            filters=apply_regions(scale,data) if size is not None else mask
             command = [backend().ffmpeg,'-v','error','-f','image2pipe','-i','pipe:0',
-                       '-frames:v','1','-vf',mask,'-c:v','png','-pix_fmt','rgba','-f','image2pipe','pipe:1']
+                       '-frames:v','1','-vf',filters,'-c:v','png','-pix_fmt','rgba','-f','image2pipe','pipe:1']
             result = subprocess.run(command, input=raw, capture_output=True, timeout=40, **process_options())
         else:
-            filters = "scale=960:640:force_original_aspect_ratio=decrease:flags=bilinear,format=rgba"
+            filters = scale
             if data['mode'] == 'colour':
                 filters += ',' + key_filter(data)
             elif data['mode'] not in ('original','region'):

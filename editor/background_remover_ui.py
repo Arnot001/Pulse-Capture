@@ -98,8 +98,10 @@ class BackgroundRemoverDialog(tk.Toplevel):
         self.window = window
         self.title('PULSE // CAPTURE — REMOVE BACKGROUND')
         self.configure(bg=t.BG)
-        self.transient(window)
-        self.geometry(f'{min(1000,self.winfo_screenwidth()-60)}x{min(680,self.winfo_screenheight()-70)}')
+        # A transient Tk window has no native maximise button on Windows.
+        # Keep the editor as parent, but give the remover a normal title bar.
+        self.resizable(True,True)
+        self.geometry(f'{min(1000,self.winfo_screenwidth()-60)}x{min(740,self.winfo_screenheight()-70)}')
         self.minsize(780,540)
         self.closed=False
         self.window.auto_children.add(self)
@@ -136,7 +138,7 @@ class BackgroundRemoverDialog(tk.Toplevel):
         left=tk.Frame(body,bg=t.BG);left.grid(row=0,column=0,sticky='nsew',padx=(0,10))
         self.canvas=tk.Canvas(left,bg='#090e14',highlightbackground=t.LINE,highlightthickness=1)
         self.canvas.pack(fill='both',expand=True)
-        self.canvas.bind('<Configure>',lambda _:self.draw())
+        self.canvas.bind('<Configure>',self.resize_preview)
         self.canvas.bind('<Button-1>',self.pointer_down)
         self.canvas.bind('<B1-Motion>',self.pointer_move)
         self.canvas.bind('<ButtonRelease-1>',self.pointer_up)
@@ -147,8 +149,17 @@ class BackgroundRemoverDialog(tk.Toplevel):
         self.show_button=tk.Checkbutton(transport,text='Show original',variable=self.original_view,command=self.schedule_preview,
             bg=t.BG,fg=t.TEXT,selectcolor=t.CONTROL,activebackground=t.BG,activeforeground=t.TEXT)
         self.show_button.pack(side='right')
-        panel=tk.Frame(body,bg=t.PANEL,padx=12,pady=12)
-        panel.grid(row=0,column=1,sticky='nsew')
+        panel_host=tk.Frame(body,bg=t.PANEL)
+        panel_host.grid(row=0,column=1,sticky='nsew')
+        panel_view=tk.Canvas(panel_host,bg=t.PANEL,width=280,highlightthickness=0)
+        scroll=ttk.Scrollbar(panel_host,orient='vertical',command=panel_view.yview)
+        scroll.pack(side='right',fill='y')
+        panel_view.configure(yscrollcommand=scroll.set)
+        panel_view.pack(side='left',fill='both',expand=True)
+        panel=tk.Frame(panel_view,bg=t.PANEL,padx=12,pady=12)
+        panel_item=panel_view.create_window(0,0,window=panel,anchor='nw')
+        panel.bind('<Configure>',lambda _:panel_view.configure(scrollregion=panel_view.bbox('all')))
+        panel_view.bind('<Configure>',lambda event:panel_view.itemconfigure(panel_item,width=event.width))
         t.label(panel,'REMOVE BACKGROUND',12,t.CYAN,True).pack(anchor='w')
         self.picker=ttk.Combobox(panel,textvariable=self.mode,values=tuple(self.MODES),
                                  state='readonly',width=21)
@@ -243,11 +254,18 @@ class BackgroundRemoverDialog(tk.Toplevel):
         self.debounce=None
         if self.closed or self.running or self.preview_active or not self.path:return
         path,data,token=self.path,self.settings(True),self.preview_token
+        size=(max(2,self.canvas.winfo_width()-4),max(2,self.canvas.winfo_height()-4))
         self.preview_active=True
         def work():
-            try:self.results.put((token,self.engine.preview(path,data),None))
+            try:self.results.put((token,self.engine.preview(path,data,size=size),None))
             except Exception as exc:self.results.put((token,None,str(exc)))
         threading.Thread(target=work,daemon=True,name='Pulse cutout preview').start()
+
+    def resize_preview(self,_=None):
+        # Show the last frame immediately, then request a correctly fitted
+        # frame after resizing settles. The erase coordinates stay normalised.
+        self.draw()
+        self.schedule_preview()
 
     def draw(self):
         self.canvas.delete('all')
