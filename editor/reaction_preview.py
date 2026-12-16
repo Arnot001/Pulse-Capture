@@ -141,12 +141,13 @@ class ReactionPreview(PrivacyPreview):
                 if hasattr(self,'_crop_menu'):self._crop_menu.destroy()
                 menu=tk.Menu(self,tearoff=False,bg=t.PANEL,fg=t.TEXT)
                 menu.add_command(label='Remove Black Bars',command=lambda:self.auto_crop(i,cue))
+                menu.add_command(label='Centre and Fit Overlay',command=lambda:self.commit_crop(i,cue,cue.crop_rect,fit=True))
                 menu.add_command(label='Reset Overlay Crop',command=lambda:self.commit_crop(i,cue,FULL))
                 self._crop_menu=menu
                 menu.tk_popup(event.x_root,event.y_root)
                 return 'break'
 
-    def commit_crop(self,index,cue,rect):
+    def commit_crop(self,index,cue,rect,fit=False):
         w=self.window
         if (not self.media_ready() or self.media_drag or self.selected_media_index!=index
                 or index>=len(w.edits.media_clips) or w.edits.media_clips[index]!=cue):
@@ -155,6 +156,10 @@ class ReactionPreview(PrivacyPreview):
         before=EditSnapshot(w.trim,w.cuts,w.edits)
         if w.timeline_history is None or w.timeline_history.current!=before:
             w.timeline_history=EditHistory(before)
+        if fit:
+            self.apply_media(replace(cue,layout='Picture in picture',free_position=True,x=.5,y=.5,scale=1.))
+            w.note.configure(text='Overlay centred · Ctrl+Z to undo.',fg=t.CYAN)
+            return
         self.apply_media(replace(cue,crop_rect=rect))
         w.note.configure(text='Overlay crop updated · drag the side handles to adjust · Ctrl+Z to undo.',fg=t.CYAN)
 
@@ -264,7 +269,7 @@ class ReactionPreview(PrivacyPreview):
                                context=self.context()[:3], viewport=self.bounds(),
                                expected=self.window.edits.media_clips, index=index)
         self.window.note.configure(
-            text='Corners resize · white handles crop · right-click to remove black bars · Esc cancels.',
+            text='Drag beyond frame edges · corners resize up to 300% · white handles crop · right-click for options.',
             fg=t.CYAN)
         return True
 
@@ -327,7 +332,7 @@ class ReactionPreview(PrivacyPreview):
                                     + (y-py)*sy/max(2,box.height))/2)
             original_scale = 1.0 if cue.layout == 'Cutaway' else cue.scale
             proposed = replace(cue, layout='Picture in picture',
-                               scale=clamp(original_scale*factor, .05, 1.0))
+                               scale=clamp(original_scale*factor, .05, 3.0))
             target = media_bounds(proposed, width, height)
             left = box.x+box.width-target.width if sx < 0 else box.x
             top = box.y+box.height-target.height if sy < 0 else box.y

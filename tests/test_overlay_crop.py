@@ -52,3 +52,19 @@ class BarTest(unittest.TestCase):
             run(*build_export_command('ffmpeg',media,trim,out,edits))
             self.assertTrue(probe_media('ffprobe',out).has_audio)
             check(run('ffmpeg','-v','error','-ss','0.2','-i',str(out),'-frames:v','1','-pix_fmt','rgb24','-f','rawvideo','pipe:1'))
+
+            # Full-width landscape cutout moved left on a portrait background.
+            from editor.imported_media import with_media_position
+            portrait=Path(folder)/'portrait.mp4'
+            run('ffmpeg','-v','error','-f','lavfi','-i','color=blue:s=180x320:d=1',str(portrait))
+            media=probe_media('ffprobe',portrait)
+            moved=with_media_position(clip,-50,90,180,320)
+            edits=EditOptions(media_clips=(moved,))
+            def driver(raw):
+                self.assertGreater(raw[(140*180+40)*3],200)
+                self.assertGreater(raw[(140*180+90)*3+2],200)
+            driver(run(*preview_command('ffmpeg',media,.2,180,320,edits,False,trim=trim,cuts=CutPlan())).split(b'\n',3)[3])
+            driver(run(*playback_command('ffmpeg',media,.2,.5,trim,CutPlan(),edits,180,320,None)))
+            result=Path(folder)/'driver.mp4'
+            run(*build_export_command('ffmpeg',media,trim,result,edits))
+            driver(run('ffmpeg','-v','error','-ss','0.2','-i',str(result),'-frames:v','1','-pix_fmt','rgb24','-f','rawvideo','pipe:1'))

@@ -41,6 +41,9 @@ class MediaClip:
     audio_volume: float = 1.0
     crop_rect: tuple = (0.,0.,1.,1.)  # left, top, right, bottom in source space
 
+    # Legacy projects measure only the space left inside the canvas.
+    free_position: bool = False
+
     @property
     def duration(self):
         return self.end - self.start
@@ -71,7 +74,9 @@ class MediaClip:
             value = getattr(self, name)
             if type(value) not in (float, int) or not math.isfinite(value):
                 raise ValueError('Media placement must use finite numbers.')
-        if not (0 <= self.x <= 1 and 0 <= self.y <= 1 and 0.05 <= self.scale <= 1):
+        if type(self.free_position) is not bool:
+            raise ValueError('Invalid overlay positioning mode.')
+        if not (0 <= self.x <= 1 and 0 <= self.y <= 1 and 0.05 <= self.scale <= (3 if self.free_position else 1)):
             raise ValueError('Media position/size is outside the canvas.')
         if type(self.source_width) is not int or type(self.source_height) is not int or (
                 self.source_width < 0 or self.source_height < 0 or
@@ -155,6 +160,12 @@ class MediaBounds:
     height: int
 
 
+def _travel(canvas, size):
+    # Leave a small strip of the layer reachable even at maximum travel.
+    grip = max(1, round(min(canvas, size) * .05))
+    return grip-size, canvas+size-2*grip
+
+
 def media_bounds(clip, width, height):
     """Pixel-exact rectangle for both canvas guides and exported FFmpeg geometry."""
     width, height = int(width), int(height)
@@ -168,25 +179,30 @@ def media_bounds(clip, width, height):
     limit_w = max(2, int(width * clip.scale) // 2 * 2)
     limit_h = max(2, int(height * clip.scale) // 2 * 2)
     factor = min(limit_w / sw, limit_h / sh)
-    w = min(width, max(2, int(sw * factor) // 2 * 2))
-    h = min(height, max(2, int(sh * factor) // 2 * 2))
+    w = max(2, int(sw * factor) // 2 * 2)
+    h = max(2, int(sh * factor) // 2 * 2)
+    if clip.free_position:
+        left, dx = _travel(width,w)
+        top, dy = _travel(height,h)
+        return MediaBounds(round(left+dx*clip.x),round(top+dy*clip.y),w,h)
     x = round((width - w) * clip.x)
     y = round((height - h) * clip.y)
     return MediaBounds(x, y, w, h)
 
 
 def with_media_position(clip, left, top, width, height):
-    """Keep a proposed media rectangle in frame using normalized free space."""
+    """Allow off-canvas placement even when the overlay spans the full frame."""
     bounds = media_bounds(clip, width, height)
-    x = max(0., min(1., left / max(1, width - bounds.width)))
-    y = max(0., min(1., top / max(1, height - bounds.height)))
-    return replace(clip, x=x, y=y)
+    x0,dx = _travel(width,bounds.width)
+    y0,dy = _travel(height,bounds.height)
+    return replace(clip,free_position=True,x=max(0.,min(1.,(left-x0)/dx)),
+                   y=max(0.,min(1.,(top-y0)/dy)))
 
 
 def resized_media(clip, factor, left, top, width, height):
-    """Aspect-locked resize from a fixed opposite corner, clamped to canvas."""
+    """Aspect-locked resize from a fixed opposite corner, with free positioning."""
     candidate = replace(clip, layout='Picture in picture',
-                        scale=max(0.05, min(1., clip.scale * factor)))
+                        scale=max(0.05, min(3., clip.scale * factor)))
     return with_media_position(candidate, left, top, width, height)
 
 
