@@ -231,13 +231,13 @@ class Job:
         self.process = None
         self.stopping = threading.Event()
 
-    def start(self, path, data):
+    def start(self, path, data, *, destination=None):
         with self.lock:
             if self.info['state'] == 'running':
                 raise ValueError('An export is already running.')
             self.stopping.clear()
             self.info = {'state':'running','progress':0,'name':path.name,'phase':'Preparing'}
-            threading.Thread(target=self.run, args=(path,data), daemon=True).start()
+            threading.Thread(target=self.run, args=(path,data,destination), daemon=True).start()
             return self.info.copy()
 
     def cancel(self):
@@ -276,7 +276,7 @@ class Job:
                     process.wait()
                 self.process = None
 
-    def run(self, path, data):
+    def run(self, path, data, destination=None):
         try:
             image = path.suffix.lower() in IMAGE_FORMATS
             media = media_info(path)
@@ -290,8 +290,10 @@ class Job:
             if image and mode == 'ai':
                 raise ValueError('Use chroma key or erase areas for still images.')
             options = ['-frames:v','1','-c:v','png','-pix_fmt','rgba','-update','1'] if image else encoding(ext)
-            target = path.with_name(f'{path.stem[:80]}-cutout-{uuid.uuid4().hex[:8]}.{ext}')
-            with tempfile.TemporaryDirectory(dir=path.parent, prefix='.render-') as temp:
+            folder = Path(destination) if destination is not None else path.parent
+            folder.mkdir(parents=True,exist_ok=True)
+            target = folder / f'{path.stem[:80]}-cutout-{uuid.uuid4().hex[:8]}.{ext}'
+            with tempfile.TemporaryDirectory(dir=folder, prefix='.render-') as temp:
                 output = Path(temp) / ('render.' + ext)
                 command = [*inputs(path), '-i',str(path)]
                 start = 0

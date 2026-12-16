@@ -52,7 +52,9 @@ def blocks(state, plan=None, library=None):
         voice=getattr(cue,'track','sfx')=='voice'
         values.append(TimelineBlock('sound',index,5 if voice else 4,cue.at,min(total,cue.at+cue.length(library)),cue.asset_id))
     if edits.music.enabled:
-        values.append(TimelineBlock('music',0,6,getattr(edits.music,'at',0),total,edits.music.track))
+        from .timeline_alignment import music_end
+        endpoint=music_end(state)
+        values.append(TimelineBlock('music',0,6,0,total if endpoint is None else min(total,endpoint),edits.music.track))
     for index,key in enumerate(edits.crop_motion.keyframes):
         at=output_time(key.time,state)
         values.append(TimelineBlock('crop_key',index,7,at,at,'Crop'))

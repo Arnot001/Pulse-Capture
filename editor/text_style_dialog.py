@@ -14,13 +14,18 @@ class TextStyleDialog(tk.Toplevel):
     def __init__(self,window):
         super().__init__(window)
         self.window=window;self.title('Text / style');self.configure(bg=t.BG);self.transient(window)
+        self.closed=False;window.auto_children.add(self)
         self.geometry(f'{min(900,self.winfo_screenwidth()-60)}x{min(640,self.winfo_screenheight()-90)}')
         self.minsize(800,540)
         footer=tk.Frame(self,bg=t.BG);footer.pack(side='bottom',fill='x',padx=14,pady=10)
-        self.note=t.label(footer,'Whole-clip text · Preview changes, then Apply style.',9,t.MUTED,wraplength=820)
+        self.note=t.label(footer,'Type your text, style it, then add it directly to the video.',9,t.MUTED,wraplength=820)
         self.note.pack(fill='x',pady=(0,6))
-        t.button(footer,'APPLY STYLE',self.apply,accent=True).pack(side='left',fill='x',expand=True)
-        t.button(footer,'DONE',self.destroy).pack(side='right',padx=(8,0))
+        t.button(footer,'UPDATE TEXT' if window.edits.text.enabled else 'ADD TEXT TO VIDEO',
+                 self.apply_and_close,accent=True).pack(side='left',fill='x',expand=True)
+        if window.edits.text.enabled:
+            t.button(footer,'REMOVE TEXT',self.remove).pack(side='left',padx=(8,0))
+        t.button(footer,'TIMED CAPTIONS',self.open_captions).pack(side='left',padx=(8,0))
+        t.button(footer,'CANCEL',self.destroy).pack(side='right',padx=(8,0))
         body=tk.Frame(self,bg=t.BG);body.pack(fill='both',expand=True,padx=14,pady=10)
         body.columnconfigure(0,weight=2,minsize=280);body.columnconfigure(1,weight=3,minsize=440);body.rowconfigure(0,weight=1)
         left=tk.Frame(body,bg=t.BG);left.grid(row=0,column=0,sticky='nsew',padx=(0,14))
@@ -38,6 +43,7 @@ class TextStyleDialog(tk.Toplevel):
         self.styles.pack(fill='x')
         if window.edits.text.style is None:self.styles.enabled.set(False)
         self.preview.refresh();self.protocol('WM_DELETE_WINDOW',self.destroy)
+        self.input.focus_set()
 
     def draft_text(self):
         return replace(self.window.edits.text,text=self.input.get('1.0','end-1c'),
@@ -63,21 +69,47 @@ class TextStyleDialog(tk.Toplevel):
             self.styles.variables['y_offset'].set(f'{max(-.4,min(.4,y-.5)):.3f}')
 
     def apply(self):
+        try:
+            return self.commit(replace(self.draft_text(),enabled=True))
+        except (ValueError,tk.TclError) as exc:
+            self.note.configure(text=str(exc),fg=t.RED)
+            return False
+
+    def commit(self,text):
         w=self.window
         try:
             if w.closing or w.exporter.busy:raise ValueError('Wait for export to finish.')
-            text=self.draft_text()
-            # Apply styling preserves the ON/OFF state and all timed captions.
+            # Whole-clip text changes never alter the timed captions.
             edits=replace(w.edits,text=text);edits.validate(w.media)
             before=EditSnapshot(w.trim,w.cuts,w.edits)
             if w.timeline_history is None or w.timeline_history.current!=before:w.timeline_history=EditHistory(before)
             w.stop_play();w.edits=edits;w.timeline_history.record(EditSnapshot(w.trim,w.cuts,edits))
-            tools=w.overlay_tools
-            tools.input.delete('1.0','end');tools.input.insert('1.0',text.text)
-            tools.input.edit_modified(False);tools.text_position.set(text.position)
+            w.overlay_tools.sync_text()
             w.update_timeline();w.request_frame();save_caption_preference(text.style)
-            self.note.configure(text='Style applied to whole-clip text. Caption text and timings are unchanged.',fg=t.GREEN)
-        except (ValueError,tk.TclError) as exc:self.note.configure(text=str(exc),fg=t.RED)
+            message='Text added to video.' if text.enabled else 'Text removed from video.'
+            w.note.configure(text=message+' Ctrl+Z to undo.',fg=t.GREEN)
+            self.note.configure(text=message,fg=t.GREEN)
+            return True
+        except (ValueError,tk.TclError) as exc:
+            self.note.configure(text=str(exc),fg=t.RED)
+            return False
+
+    def apply_and_close(self):
+        if self.apply():self.destroy()
+
+    def remove(self):
+        if self.commit(replace(self.window.edits.text,enabled=False,text='')):self.destroy()
+
+    def open_captions(self):
+        # Preserve an unfinished whole-video draft rather than losing it on switch.
+        self.window.overlay_tools.edit_captions()
+
+    def close(self):
+        self.destroy()
 
     def destroy(self):
-        self.preview.close();super().destroy()
+        if self.closed:return
+        self.closed=True
+        self.window.auto_children.discard(self)
+        self.preview.close()
+        super().destroy()

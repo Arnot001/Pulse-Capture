@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 import time
 import tkinter as tk
 import unittest
+from unittest.mock import patch
 from capture.ffmpeg_backend import Backend, run
 from capture.window_picker import enable_dpi_awareness
 from editor.editor_window import EditorWindow
@@ -58,6 +59,37 @@ class EditorUITests(unittest.TestCase):
         old = self.window.video.photo
         action()
         self.pump_until(lambda: self.window.video.photo is not old)
+
+    def test_direct_text_and_native_remover(self):
+        from editor.text_style_dialog import TextStyleDialog
+        from tools.meme_studio import removal
+        w=self.window
+        w.tool_buttons['TEXT'].invoke()
+        dialog=next(child for child in w.winfo_children() if isinstance(child,TextStyleDialog))
+        self.assertFalse(w.inspector_visible)
+        self.assertFalse(w.edits.text.enabled)
+        dialog.input.insert('1.0','Text added in one step')
+        dialog.apply_and_close()
+        self.assertTrue(w.edits.text.enabled)
+        self.assertTrue(w.overlay_tools.text_on.get())
+        self.assertFalse(dialog.winfo_exists())
+        w.commit_entries()
+        self.assertEqual(w.edits.text.text,'Text added in one step')
+        # Test the native tool button, not the browser or intermediate media panel.
+        with patch.dict(os.environ,LOCALAPPDATA=str(self.folder)), \
+             patch.object(removal,'backend',return_value=w.backend), \
+             patch('editor.background_remover_ui.filedialog.askopenfilename',return_value=str(self.source)):
+            w.remover_button.invoke()
+            native=w.remover_dialog
+            self.pump_until(lambda:native.picture is not None)
+            native.apply_button.invoke()
+            self.pump_until(lambda:native.closed and bool(w.edits.media_clips),timeout=60)
+            clip=w.edits.media_clips[0]
+            self.assertEqual(clip.layout,'Picture in picture')
+            self.assertTrue(Path(clip.path).is_file())
+            self.assertIn('PulseMemeStudio',clip.path)
+            self.assertNotEqual(clip.path,str(self.source))
+            self.assertTrue(w.edits.text.enabled)
 
     def test_tools_crop_drag_trim_brand_export_and_small_window(self):
         w = self.window

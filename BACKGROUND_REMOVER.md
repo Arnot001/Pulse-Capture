@@ -1,6 +1,25 @@
 # Meme Studio background removal
 
-Click **Background Remover** on the main Pulse Capture dashboard; no project is needed. You can also open it from **Quick Edit → + Add → Photo / Video → Background Remover**. The existing Meme Studio runs in the default browser on this PC. Keep Capture open until the export completes. The standalone Studio also has a **Background Remover** button on the gallery, local clip and editor screens.
+## Directly inside Quick Edit
+
+Click **Remove BG** in Quick Edit's left tool rail. Choose a photo or video
+or select a MEDIA overlay first to work on that clip directly. Pick the screen
+colour, adjust tolerance/softness/spill, or draw erase rectangles. Scrub to
+inspect individual frames on the transparent checkerboard; optional local AI
+people removal is available for video. Click **Remove & Add to Video** (or
+**Remove & Replace Overlay**). The cutout is saved into the meme library and
+automatically put onto the timeline with its sound. Replacing a clip keeps
+its position, timing, source-in and audio settings, subject to codec duration
+rounding. Ctrl+Z undoes the timeline insertion/replacement. Source files and
+the primary video background remain unchanged. No browser or extra file picker
+is needed after choosing the source.
+
+## Standalone background removal
+
+Click **Background Remover** on the main Pulse Capture dashboard; no project
+is needed. This standalone workflow runs in your default browser. Keep
+Capture open until the export completes. Meme Studio also has a **Background
+Remover** button on its gallery, local clip and editor screens.
 
 1. Choose a library clip or import an MP4, MOV, WebM or MKV up to 4 GB, or a still PNG, JPEG or WebP image up to 50 MB / 50 megapixels. The import makes a local copy.
 2. Choose **Pick from video** and click the background, or use the colour swatch. Increase tolerance to remove more shades. Increase softness for smoother edges and spill removal for reflected colour. Scrub, play or compare with **Show original**. The checkerboard represents transparency.

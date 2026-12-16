@@ -41,6 +41,16 @@ class OverlayTools(PrivacyTools):
         self.style_button.pack(side='right',padx=8);window.controls.append(self.style_button)
         super().__init__(window)
 
+    def sync_text(self):
+        """Keep the compatibility controls in sync with the committed model."""
+        text = self.window.edits.text
+        self.text_on.set(text.enabled)
+        self.text_size.set(text.size)
+        self.text_position.set(text.position)
+        self.input.delete('1.0', 'end')
+        self.input.insert('1.0', text.text)
+        self.input.edit_modified(False)
+
     def edit_style(self):
         from .text_style_dialog import TextStyleDialog
         if self.window.media and not self.window.exporter.busy:
@@ -66,10 +76,19 @@ class OverlayTools(PrivacyTools):
                          text=self.input.get('1.0', 'end-1c'), size=self.text_size.get(),
                          position=self.text_position.get()))
 
-    def edit_captions(self):
+    def edit_captions(self, index=None):
         from .caption_tools import CaptionDialog
-        if not self.window.exporter.busy:
-            CaptionDialog(self.window)
+        if self.window.media and not self.window.exporter.busy and not self.window.closing:
+            for child in self.window.winfo_children():
+                if isinstance(child, CaptionDialog):
+                    child.lift()
+                    dialog=child
+                    break
+            else:dialog=CaptionDialog(self.window)
+            if index is not None and 0<=index<len(dialog.captions):
+                dialog.rows.selection_clear(0,'end')
+                dialog.rows.selection_set(index)
+                dialog.select()
 
     def text_changed(self):
         w = self.window

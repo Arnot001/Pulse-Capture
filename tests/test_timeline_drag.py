@@ -45,6 +45,10 @@ class DummyTimeline:
         self.deleted=[]
         self.on_clip_delete=self.deleted.append
         self.drag=None
+        self.alignment=None
+        self.alignment_edges=()
+        self.on_trim_edges=None
+        self.draw_alignment=lambda:None
         self.clip_drag=None
         self.clip_blocks=(SimpleNamespace(kind='overlay',index=0,key=('overlay',0),
                            track=3,start=5,end=15,label='emoji.skull'),)
@@ -168,5 +172,37 @@ class TimelinePointerTests(unittest.TestCase):
         w.on_output_seek=values.append
         w.begin(self.event(w.block_x(12),w.TRACK_TOP+5*w.TRACK_HEIGHT+8))
         self.assertAlmostEqual(values[-1],12)
+
+
+class TimelineAlignmentPointerTests(unittest.TestCase):
+    def test_video_edge_snaps_and_shift_bypasses(self):
+        w=DummyTimeline()
+        w.clip_blocks=(
+            SimpleNamespace(kind='source',key=('source',0),track=0,start=0,end=10,label='video'),
+            SimpleNamespace(kind='caption',key=('caption',0),track=2,start=2,end=8,label='caption'),
+            SimpleNamespace(kind='music',key=('music',0),track=6,start=0,end=8,label='music'))
+        y=w.TRACK_TOP+10
+        w.begin(SimpleNamespace(x=w.block_x(10),y=y))
+        w.move(SimpleNamespace(x=w.block_x(8.2),y=y,state=0))
+        self.assertEqual(w.changed[-1],(('source',0),0,8))
+        self.assertEqual(w.alignment.key,('caption',0))
+        w.move(SimpleNamespace(x=w.block_x(8.2),y=y,state=1))
+        self.assertAlmostEqual(w.changed[-1][2],8.2)
+        self.assertIsNone(w.alignment)
+        w.release(None)
+        self.assertEqual(w.alignment_edges,())
+
+    def test_top_trim_snaps_to_source_clock_target(self):
+        from editor.timeline_alignment import Edge
+        w=DummyTimeline()
+        w.on_trim_edges=lambda bound:(Edge(13,('caption',0),'caption','end',5),)
+        calls=[]
+        w.on_trim=lambda trim,bound:calls.append((trim,bound))
+        w.begin(SimpleNamespace(x=w.x(30),y=20))
+        w.move(SimpleNamespace(x=w.x(13.15),y=20))
+        self.assertEqual(calls[-1][0].end,13)
+        self.assertEqual(w.alignment.output,5)
+        w.release(None)
+        self.assertIsNone(w.alignment)
 
 if __name__=='__main__':unittest.main()

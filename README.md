@@ -178,13 +178,23 @@ The prepared video is kept in the recording folder's **Image Project Sources**
 subfolder so saved editing projects can reopen it; keep that source file with
 your project. The finished edit exports to the normal recording folder by
 default, not to that subfolder. You can add memes, text, music and media in
-Quick Edit as usual. Editing opens in a separate window.
+Quick Edit as usual. Click **Remove BG** on the Quick Edit tool rail to cut
+out a chosen photo/video and add it directly as movable media, or select an
+existing MEDIA overlay before clicking to replace it. The native tool saves
+the result to the meme library without opening a browser. Its preview
+supports frame scrubbing, colour picking and erase areas; the regular Quick
+Edit preview plays the inserted cutout and sound.
 
 1. Click the timeline to scrub through the recording. The white line is the
    playhead; cyan handles mark the section to keep.
 2. Drag the cyan handles, enter **Start** and **End**, or choose **Use playhead**.
    Times accept seconds (`12.5`), minutes (`1:23.500`), or hours (`1:02:03`).
    **Reset** restores the full clip. Invalid ranges display a clear explanation.
+   Drag timeline clip edges to see a pink guide and snap to nearby caption,
+   media, audio or other clip boundaries. Hold Shift to bypass snapping. The
+   source trim ruler converts cue times through cuts and speed; a looping
+   soundtrack has no independent ending. A non-looping track shows its finite
+   audio duration.
 3. Use **Play / Pause / Stop** to preview the selection. Pause freezes the
    position; Play resumes; Stop returns to trim start. **SOUND ON** previews
    source audio, imported video sound and your selected soundtrack through Windows speakers/headphones.
@@ -227,11 +237,12 @@ Quick Edit as usual. Editing opens in a separate window.
    **Small / Medium / Large**. The rendered preview shows the new Pulse logo.
    Branding starts **Off** in every editor session. It adds a new overlay;
    a logo already burned into a recording cannot be removed or repositioned.
-7. Choose **Text**, enter a caption, and switch **On**. Pick **Small / Medium /
-   Large** and **Top / Centre / Bottom**. Text is light with a subtle dark box.
-   Use Enter for up to three lines; the limit is 160 characters. Long lines
-   shrink to fit. If the result would be too small, shorten the text or add a
-   line break. Switch **Off** to remove it from the result without losing it.
+7. Choose **Text** to open the full text/style editor directly. Type your
+   text, select font, size, colour and position, and click **Add Text to Video**
+   (or **Update Text**). This enables the text and closes the dialog; there is
+   no separate On switch. **Remove Text** removes whole-video text. Choose
+   **Timed Captions** in the editor or + Add menu for independently timed text;
+   selecting a caption block before opening Text edits that caption.
 8. Choose **Privacy**, then **Blur** or **Pixelate**. Draw a box, set **Start**
    and **End** (or **Use Playhead** for each), and click **Add Privacy Mask**.
    Drawing and timing can happen in either order. **New** starts a fresh draft.

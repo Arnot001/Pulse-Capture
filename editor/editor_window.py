@@ -44,6 +44,7 @@ class EditorWindow(tk.Toplevel):
         self.auto_dialog = None
         self.auto_children = set()
         self.media_dialog = None
+        self.remover_dialog = None
         self.commentary_studio = None
         self._commentary_synced = None
         self.exporter = ExportJob(backend, verify_short=auto_candidate is not None)
@@ -180,6 +181,7 @@ class EditorWindow(tk.Toplevel):
             activebackground=t.CYAN, activeforeground=t.BG)
         add_actions.add_command(label='Add Clip', command=lambda: self.sequence_ui.add())
         add_actions.add_command(label='Photo / Video', command=self.open_imported_media)
+        add_actions.add_command(label='Timed Captions', command=lambda:self.overlay_tools.edit_captions())
         add_actions.add_command(label='Emoji', command=lambda: self.open_reactions('emoji'))
         add_actions.add_command(label='GIF / Reaction', command=lambda: self.open_reactions('gif'))
         add_actions.add_command(label='Sound Effect', command=lambda: self.open_reactions('sfx'))
@@ -188,6 +190,10 @@ class EditorWindow(tk.Toplevel):
         self.add_menu.configure(menu=add_actions, state='disabled')
         self.add_menu.pack(fill='x', padx=8, pady=(0, 5))
         self.controls.append(self.add_menu)
+        self.remover_button = t.button(rail, 'Remove BG', self.open_background_remover)
+        self.remover_button.configure(padx=5,pady=3,font=(t.FONT,-10,'bold'),state='disabled')
+        self.remover_button.pack(fill='x',padx=8,pady=(0,3))
+        self.controls.append(self.remover_button)
         self.tool_buttons = {}
         self.tool_titles = {
             'TRIM': 'Trim', 'CUT': 'Cut', 'FORMAT': 'Canvas',
@@ -348,6 +354,7 @@ class EditorWindow(tk.Toplevel):
             self.begin_clip_drag, self.change_clip_drag,
             self.end_clip_drag, self.delete_timeline_item)
         self.timeline.on_output_seek = self.seek_output_time
+        self.timeline.on_trim_edges = lambda bound: self.trim_alignment_edges(bound)
         self.timeline.pack(fill='x')
         from .sequence_ui import SequenceControls
         self.sequence_ui = SequenceControls(self, timeline_space)
@@ -378,6 +385,16 @@ class EditorWindow(tk.Toplevel):
             return
         from .imported_media_ui import ImportedMediaDialog
         self.media_dialog = ImportedMediaDialog(self)
+
+    def open_background_remover(self):
+        if not self.media or self.exporter.busy or self.closing:
+            return
+        self.stop_play()
+        if self.remover_dialog and not self.remover_dialog.closed:
+            self.remover_dialog.lift()
+            return
+        from .background_remover_ui import BackgroundRemoverDialog
+        self.remover_dialog = BackgroundRemoverDialog(self)
 
     def open_commentary_studio(self):
         """Record, edit and convert commentary without leaving Quick Edit."""
@@ -450,6 +467,7 @@ class EditorWindow(tk.Toplevel):
         style = self.auto_candidate[3] if len(self.auto_candidate) > 3 else None
         trim, cuts, edits = editor_state(short, self.media, transcript, style=style)
         self.cuts, self.edits = cuts, edits
+        self.overlay_tools.sync_text()
         self.format_choice.set(edits.preset)
         self.position = trim.start
         self.update_trim(trim)
@@ -471,7 +489,7 @@ class EditorWindow(tk.Toplevel):
         self.format_choice.set(self.edits.preset)
         self.comedy_on.set(self.edits.comedy_bands is not None)
         self.update_trim(trim)
-        self.select_tool('TEXT')
+        self.overlay_tools.sync_text()
         self.title(f'PULSE · Pulse Plan · {plan["title"]}')
         self.source_label.configure(text=f'{plan["title"]} · Assembled review · Original: {source.path.name}')
         self.note.configure(text='Review the whole Short. Edit captions in Text; use EDIT PULSE PLAN to revise shots and title cards.', fg=t.CYAN)
@@ -582,6 +600,15 @@ class EditorWindow(tk.Toplevel):
             self.select_tool(name)
 
     def select_tool(self, name):
+        if name == 'TEXT':
+            if not self.media or self.exporter.busy or self.closing:return
+            self.hide_inspector()
+            key = self.timeline.selected_key
+            if key and key[0]=='caption':
+                self.overlay_tools.edit_captions(key[1])
+            else:
+                self.overlay_tools.edit_style()
+            return
         if name not in self.panels:
             raise ValueError('Unknown editor tool.')
         self.tool.set(name)
@@ -895,6 +922,7 @@ class EditorWindow(tk.Toplevel):
              'SFX' if hasattr(c, 'at') else c.kind.upper())
             for c in (*self.edits.sounds, *self.edits.overlays))
         self.timeline.output_duration = timeline_duration(self) if self.media and self.trim else 0
+        self.timeline.output_speed = self.edits.speed
         self.timeline.clip_blocks = tuple(timeline_blocks(self)) if self.media and self.trim else ()
         if (self.commentary_studio is not None and
                 self.commentary_studio.winfo_exists() and
@@ -905,6 +933,10 @@ class EditorWindow(tk.Toplevel):
         self.timeline.draw()
         self.clock.configure(text=f'{format_time(self.position)} / {format_time(self.media.duration)}')
         self.refresh_crop_guide()
+
+    def trim_alignment_edges(self, bound):
+        from .timeline_alignment import trim_edges
+        return trim_edges(self, bound, self.timeline.clip_blocks)
 
     def seek_output_time(self, at):
         if not self.media or not self.trim:return
@@ -1004,6 +1036,7 @@ class EditorWindow(tk.Toplevel):
         self.timeline.selected_key = None
         self.video.select_media(None, notify=False)
         self.video.select_visual(None)
+        self.overlay_tools.sync_text()
         self.update_timeline();self.overlay_tools.refresh();self.request_frame()
         self.music_tools.sync();self.music_tools.refresh()
         self.polish_tools.sync();self.polish_tools.refresh()
@@ -1025,6 +1058,7 @@ class EditorWindow(tk.Toplevel):
         self.timeline.selected_key = None
         self.video.select_media(None, notify=False)
         self.video.select_visual(None)
+        self.overlay_tools.sync_text()
         self.update_timeline();self.overlay_tools.refresh();self.request_frame()
         self.music_tools.sync();self.music_tools.refresh()
         self.polish_tools.sync();self.polish_tools.refresh()

@@ -205,9 +205,8 @@ class ImportedMediaDialog(tk.Toplevel):
 
     def open_remover(self):
         try:
-            from tools.meme_studio.studio import open_remover
-            open_remover()
-            self.message.configure(text='Remove the background, then click ADD LATEST CUTOUT here.', fg=t.CYAN)
+            self.window.open_background_remover()
+            self.message.configure(text='Remove & Add puts the cutout directly on your timeline.', fg=t.CYAN)
         except (OSError, RuntimeError) as exc:
             self.message.configure(text=str(exc), fg=t.RED)
 

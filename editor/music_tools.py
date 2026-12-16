@@ -151,6 +151,7 @@ class MusicTools:
             music.validate()
             w.edits = replace(w.edits, music=music)
             self.refresh()
+            if not w.playing:w.update_timeline()
             if w.playing and w.audio_player and w.audio_on.get():
                 # Restart the audio clock at this exact playhead position.
                 # Otherwise a track/volume change would rewind the video.

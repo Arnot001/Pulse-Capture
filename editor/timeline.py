@@ -2,6 +2,7 @@
 import tkinter as tk
 from ui import theme as t
 from .models import TrimRange, format_time
+from .timeline_alignment import block_edges, align_interval, nearest
 
 
 class Timeline(tk.Canvas):
@@ -27,6 +28,9 @@ class Timeline(tk.Canvas):
         self.clip_blocks = ()
         self.output_duration = 0.0
         self.clip_drag = None
+        self.alignment = None
+        self.alignment_edges = ()
+        self.on_trim_edges = None
         self.view_start = 0.0
         self.view_span = 0.0
         self.media = self.trim = None
@@ -202,9 +206,10 @@ class Timeline(tk.Canvas):
                 editable=block.kind in self.MOVEABLE
                 selected=block.key==self.selected_key
                 fill=('#185e70' if editable else '#344653')
-                stroke=(t.CYAN if selected else '#60e2ff' if editable else '#526474')
+                matched = self.alignment is not None and block.key == self.alignment.key
+                stroke=('#ff5ca8' if matched else t.CYAN if selected else '#60e2ff' if editable else '#526474')
                 self.create_rectangle(a,y+2,b,y+21,fill=fill,outline=stroke,
-                                      width=2 if selected else 1)
+                                      width=2 if selected or matched else 1)
                 if editable:
                     self.create_line(a+4,y+5,a+4,y+18,fill='#8aebff',width=2)
                     self.create_line(b-4,y+5,b-4,y+18,fill='#8aebff',width=2)
@@ -228,6 +233,40 @@ class Timeline(tk.Canvas):
         self.create_polygon(point-5, 2, point+5, 2, point, 8, fill=t.TEXT, tags='playhead-head')
         self.create_text(14, 55, text='0:00', anchor='w', fill=t.MUTED, font=(t.MONO, -11))
         self.create_text(right, 55, text=format_time(self.media.duration), anchor='e', fill=t.MUTED, font=(t.MONO, -11))
+        self.draw_alignment()
+
+    def draw_alignment(self):
+        self.delete('alignment')
+        edge = self.alignment
+        if edge is None or not self.media:
+            return
+        colour = '#ff5ca8'
+        if self.drag in ('start', 'end'):
+            handle = self.x(edge.time)
+            self.create_line(handle, 6, handle, 43, fill=colour, width=3, tags='alignment')
+            value = edge.output
+            if value is None:
+                speed = getattr(self, 'output_speed', 1)
+                value = self.cuts.source_elapsed(edge.time, self.trim)/speed if self.cuts else 0
+        else:
+            value = edge.time
+        point = self.block_x(value)
+        if 14 <= point <= self.winfo_width()-14:
+            for block in self.clip_blocks:
+                if block.key == self.selected_key or not 0<=block.track<len(self.TRACK_LABELS):continue
+                if any(abs(at-value)<1e-6 for at in (block.start,block.end)):
+                    y=self.TRACK_TOP+block.track*self.TRACK_HEIGHT
+                    self.create_line(point,y+2,point,y+21,fill=colour,width=4,tags='alignment')
+            self.create_line(point, self.TRACK_TOP-4, point,
+                             self.TRACK_TOP+len(self.TRACK_LABELS)*self.TRACK_HEIGHT-2,
+                             fill=colour, width=2, tags='alignment')
+            label=edge.label.replace(chr(10),' / ')[:26]
+            message = f'{format_time(value)} · {label} {edge.side}'
+            right = self.winfo_width()-14
+            self.create_text(min(right-4,max(18,point+7)),self.TRACK_TOP-8,
+                             text=message,anchor='se' if point>right/2 else 'sw',
+                             fill=colour,font=(t.FONT,-10,'bold'),tags='alignment')
+
 
     def move_playhead(self, position):
         self.position=position
@@ -237,15 +276,20 @@ class Timeline(tk.Canvas):
         self.coords('playhead-head',point-5,2,point+5,2,point,8)
 
     def release(self, _event):
+        self.alignment = None
+        self.alignment_edges = ()
         if self.clip_drag is not None:
             self.clip_drag = None
             if self.on_clip_end:
                 self.on_clip_end()
         self.drag = None
+        self.draw()
 
     def begin(self, event):
         if not self.media or not self.enabled:
             return
+        self.alignment = None
+        self.alignment_edges = ()
         selected=self.block_at(event.x,event.y,self.DELETABLE)
         self.selected_key=selected.key if selected else None
         if selected is not None:
@@ -259,6 +303,7 @@ class Timeline(tk.Canvas):
                             block.start if mode=='left' else
                             block.end if mode=='right' else self.block_seconds(event.x))
             self.drag='clip'
+            self.alignment_edges = block_edges(self.clip_blocks, block.key)
             if self.on_clip_begin:self.on_clip_begin(block.key)
             return
         if selected is not None:
@@ -272,6 +317,8 @@ class Timeline(tk.Canvas):
         distances = {'start': abs(event.x-self.x(self.trim.start)), 'end': abs(event.x-self.x(self.trim.end))}
         nearest = min(distances, key=distances.get)
         self.drag = nearest if distances[nearest] <= 13 else 'seek'
+        if self.drag in ('start','end') and self.on_trim_edges:
+            self.alignment_edges = self.on_trim_edges(self.drag)
         self.move(event)
 
     def move(self, event):
@@ -290,7 +337,12 @@ class Timeline(tk.Canvas):
                 left=max(0,min(end-minimum,start+delta));right=end
             else:
                 left=start;right=max(start+minimum,min(self.output_duration,end+delta))
+            tolerance = 7 * self.visible_span() / max(1,self.winfo_width()-28)
+            targets = () if getattr(event,'state',0)&1 else self.alignment_edges
+            left,right,self.alignment = align_interval(left,right,mode,targets,tolerance,
+                                                       self.output_duration,minimum)
             self.on_clip_change(key,left,right)
+            self.draw_alignment()
             return
         if self.drag=='output_seek':
             if self.on_clip_change is not None and hasattr(self,'on_output_seek'):
@@ -298,9 +350,16 @@ class Timeline(tk.Canvas):
             return
         value = self.seconds(event.x)
         gap = min(1 / self.media.fps, self.media.duration)
-        if self.drag == 'start':
-            self.on_trim(TrimRange(min(value, self.trim.end-gap), self.trim.end), 'start')
-        elif self.drag == 'end':
-            self.on_trim(TrimRange(self.trim.start, max(value, self.trim.start+gap)), 'end')
+        if self.drag in ('start','end'):
+            low,high = ((0,self.trim.end-gap) if self.drag=='start'
+                        else (self.trim.start+gap,self.media.duration))
+            value = max(low,min(high,value))
+            targets = () if getattr(event,'state',0)&1 else self.alignment_edges
+            self.alignment = nearest(value,targets,7*self.media.duration/max(1,self.winfo_width()-28),
+                                     low,high)
+            if self.alignment:value=self.alignment.time
+            proposed = TrimRange(value,self.trim.end) if self.drag=='start' else TrimRange(self.trim.start,value)
+            self.on_trim(proposed,self.drag)
+            self.draw_alignment()
         else:
             self.on_seek(value)
