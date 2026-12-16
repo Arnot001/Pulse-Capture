@@ -17,7 +17,7 @@ COLOURS=('#FFFFFF','#FFD83D','#FF4466','#27DEF5','#32D583','#000000')
 
 def style_values(values,theme):
     values=dict(values)
-    for key in ('font_size','outline','shadow','shadow_x','shadow_y'):values[key]=int(values[key])
+    for key in ('font_size','outline','shadow','shadow_x','shadow_y','box_width','max_lines'):values[key]=int(values[key])
     for key in ('band_width','band_y','background_opacity','x_offset','y_offset','shadow_opacity'):values[key]=float(values[key])
     style=CaptionStyle(theme=theme,**values);style.validate();return style
 
@@ -67,6 +67,9 @@ class StyleControls(tk.Frame):
         for title,command in (('SAVE',self.save_preset),('RESET',self.reset)):
             button=t.button(actions,title,command);button.configure(padx=9,pady=5)
             button.pack(side='left',padx=(0,4))
+        if not bands:
+            self.combo(self.group(self.basic,'Text width %',6,0),self.variables['box_width'],(30,40,50,60,70,78,85,90,95,100))
+            self.combo(self.group(self.basic,'Fit to lines',6,1),self.variables['max_lines'],tuple(range(1,10)),True)
         self.advanced_open=tk.BooleanVar(value=False)
         self.advanced_button=t.button(self,'▸ Advanced settings',self.toggle_advanced)
         self.advanced_button.configure(anchor='w',pady=5);self.advanced_button.pack(fill='x',pady=(8,0))
@@ -130,7 +133,7 @@ class StyleControls(tk.Frame):
         self.outline.set(next((k for k,v in OUTLINES.items() if str(v)==self.variables['outline'].get()),'Custom'))
         self.shadow.set(next((k for k,v in SHADOWS.items() if str(v)==self.variables['shadow'].get()),'Custom'))
         try:
-            custom=any(float(self.variables[k].get())!=0 for k in ('x_offset','y_offset'))
+            custom=self.variables['free_position'].get() or any(float(self.variables[k].get())!=0 for k in ('x_offset','y_offset'))
             self.location.set('Custom' if custom else next((name for name,pair in POSITIONS.items()
                 if pair==(self.position.get(),self.variables['alignment'].get())),'Custom'))
             self.opacity.set(f'{float(self.variables["background_opacity"].get())*100:g}%')
@@ -151,7 +154,7 @@ class StyleControls(tk.Frame):
             if not self.advanced_open.get():self.toggle_advanced()
             return
         zone,alignment=POSITIONS[self.location.get()]
-        self.loading=True;self.position.set(zone);self.variables['alignment'].set(alignment)
+        self.loading=True;self.variables['free_position'].set(False);self.position.set(zone);self.variables['alignment'].set(alignment)
         self.variables['x_offset'].set('0');self.variables['y_offset'].set('0');self.variables['band_y'].set('.5')
         self.loading=False;self.changed('alignment')
 

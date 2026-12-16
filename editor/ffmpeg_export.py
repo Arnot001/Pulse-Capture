@@ -193,7 +193,9 @@ def build_export_command(ffmpeg, media, trim, output, edits=None, asset=None,
     from .imported_media import validate_clips
     validate_clips(edits.media_clips, out_duration)
     width, height = edits.encoded_size(media)
-    command = augment_export(args, edits, out_duration, width, height, edits.bands(media))
+    from .transforms import foreground_text
+    draw=foreground_text(media,edits,text_resources,trim,cuts)
+    command = augment_export(args, edits, out_duration, width, height, edits.bands(media),foreground=draw)
     if edits.sequence:
         command[-1:-1] = ['-t',f'{out_duration:.9f}','-r',f'{media.fps:.9f}'.rstrip('0').rstrip('.'),'-fps_mode','cfr']
     return sequence_command(command,media,edits)

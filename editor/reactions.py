@@ -201,7 +201,7 @@ def add_visuals(args, graph, input_label, overlays, width, height, sample_time=N
     return current
 
 
-def augment_export(args, edits, duration, width, height, bands=None):
+def augment_export(args, edits, duration, width, height, bands=None, *, foreground=''):
     """Extend an existing export command, preserving its video/audio transforms."""
     if not edits.sounds and not edits.overlays and not edits.narration and not edits.media_clips and not edits.commentary_clips:
         return args
@@ -239,6 +239,9 @@ def augment_export(args, edits, duration, width, height, bands=None):
         video = add_media(inputs, graph, video.strip('[]'), edits.media_clips, width, height)
         audio = add_media_audio(inputs, graph, audio, edits.media_clips, duration, ffprobe_for(args[0]))
     video = add_visuals(inputs, graph, video.strip('[]'), edits.overlays, width, height, bands=bands)
+    if foreground:
+        graph.append(f'[{video}]{foreground}[fronttext]')
+        video='fronttext'
     if edits.sounds:
         audio = add_sounds(inputs, graph, audio, edits.sounds, duration)
     if edits.narration:

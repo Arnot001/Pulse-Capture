@@ -68,7 +68,9 @@ def preview_command(ffmpeg, media, position, width, height, edits=None, source_v
             out_w, out_h = edits.encoded_size(media)
             visual = add_media(args, graph, 'v', edits.media_clips, out_w, out_h, sample_time=output_time)
             visual = add_visuals(args, graph, visual, edits.overlays, out_w, out_h, output_time, edits.bands(media))
-            graph.append(f'[{visual}]null[reactionpreview]')
+            from .transforms import foreground_text
+            draw=foreground_text(media,edits,text_resources,trim,cuts,position) or 'null'
+            graph.append(f'[{visual}]{draw}[reactionpreview]')
             filters = ';'.join(graph)
             args += ['-filter_complex_threads', '1', '-filter_complex',
                      filters + f';[reactionpreview]{scale}[preview]', '-map', '[preview]']

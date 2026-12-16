@@ -41,6 +41,11 @@ def playback_command(ffmpeg, media, start, end, trim, cuts, edits, width, height
     from .imported_media import add_media
     current=add_media(args,graph,'v',edits.media_clips,out_w,out_h,offset=offset/edits.speed)
     current=add_visuals(args,graph,current,edits.overlays,out_w,out_h,bands=edits.bands(media))
+    from .transforms import foreground_text
+    draw=foreground_text(media,edits,resources,trim,cuts)
+    if draw:
+        graph.append(f'[{current}]{draw}[fronttext]')
+        current='fronttext'
     graph.append(f'[{current}]setpts=PTS-STARTPTS,format=yuv420p,scale={width}:{height}:flags=bilinear,setsar=1[playback]')
     command = args+['-filter_complex_threads','1','-filter_complex',';'.join(graph),
         '-map','[playback]','-an','-t',f'{(end-start)/edits.speed:.9f}',

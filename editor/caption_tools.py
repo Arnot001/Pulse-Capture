@@ -48,7 +48,7 @@ class CaptionDialog(tk.Toplevel):
         self.position=tk.StringVar(value='Bottom')
         self.preview=StylePreview(left,window,self.preview_draft);self.preview.pack(fill='both',expand=True)
         self.preview.bind('<B1-Motion>',self.drag_preview)
-        t.label(left,'Drag the preview to position text',9,t.MUTED).pack(anchor='w',pady=4)
+        t.label(left,'Drag text anywhere · edges may clip',9,t.MUTED).pack(anchor='w',pady=4)
         self.input=tk.Text(left,height=3,bg=t.CONTROL,fg=t.TEXT,insertbackground=t.CYAN,wrap='word',undo=True)
         self.input.pack(fill='x',pady=4);self.preview.watch_text(self.input)
         fields=tk.Frame(left,bg=t.BG);fields.pack(fill='x',pady=4)
@@ -149,8 +149,9 @@ class CaptionDialog(tk.Toplevel):
                 # Centre anchors give direct manipulation over the complete safe canvas.
                 self.position.set('Centre')
                 self.style_vars['alignment'].set('centre')
-                self.style_vars['x_offset'].set(f'{max(-.4,min(.4,x-.5)):.3f}')
-                self.style_vars['y_offset'].set(f'{max(-.4,min(.4,y-.5)):.3f}')
+                self.style_vars['free_position'].set(True)
+                self.style_vars['x_offset'].set(f'{x-.5:.3f}')
+                self.style_vars['y_offset'].set(f'{y-.5:.3f}')
         except (ValueError, tk.TclError): pass
 
     def destroy(self):

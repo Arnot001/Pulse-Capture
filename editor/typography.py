@@ -40,6 +40,9 @@ class CaptionStyle:
     shadow_opacity: float = 1.0
     shadow_x: int = 3
     shadow_y: int = 3
+    free_position: bool = False
+    box_width: int = 78
+    max_lines: int = 9
 
     def validate(self):
         if self.theme not in THEMES or self.alignment not in ('left', 'centre', 'right') or self.animation not in ('none','fade','pop','shake'):
@@ -62,8 +65,13 @@ class CaptionStyle:
         for value in (self.shadow_x,self.shadow_y):
             if type(value) is not int: raise ValueError('Shadow offsets must use whole pixels.')
             finite(value,-20,20,'Shadow offset')
-        finite(self.x_offset, -.4, .4, 'Caption horizontal offset')
-        finite(self.y_offset, -.4, .4, 'Caption vertical offset')
+        if type(self.free_position) is not bool or type(self.box_width) is not int or type(self.max_lines) is not int:
+            raise ValueError('Invalid caption placement.')
+        finite(self.box_width,20,100,'Text width')
+        finite(self.max_lines,1,9,'Maximum lines')
+        limit=.5 if self.free_position else .4
+        finite(self.x_offset, -limit, limit, 'Caption horizontal offset')
+        finite(self.y_offset, -limit, limit, 'Caption vertical offset')
 
 
 def theme_style(theme):
@@ -119,13 +127,17 @@ def caption_layout(width, height, text, style):
     size = max(12,round(style.font_size*factor))
     # Keep explicit breaks. Automatic wrapping may use more than three
     # rows, especially on portrait footage. Fit the block to the frame.
-    usable = width*.78
+    usable = width*style.box_width/100
+    row_limit = max(style.max_lines, text.count(chr(10))+1)
+    # Preserve legacy wrapping for unchanged styles. Wider boxes use the
+    # average glyph advance rather than reserving a capital letter per space.
+    advance = .72 if style.box_width==78 and style.max_lines==9 else (.56 if style.bold else .51)
     while True:
-        columns = max(4,int(usable/(size*.72)))
+        columns = max(4,int(usable/(size*advance)))
         lines = []
         for line in text.split('\n'):
             lines.extend(textwrap.wrap(line,columns,break_long_words=True) or [''])
-        if len(lines)*size*1.3 <= height*.68 and len(lines)<=9:
+        if len(lines)*size*1.3 <= height*.68 and len(lines)<=row_limit:
             return size,lines
         if size<=12:
             if len(lines)*size*1.3 <= height*.9:
@@ -159,6 +171,10 @@ def styled_filter(width, height, caption, style, resources, intervals, sample_ti
     top = y if caption.position == 'Top' else y-text_h if caption.position == 'Bottom' else y-text_h/2
     x += max(padding, min(width-padding-text_w, left))-left
     y += max(padding, min(height-padding-text_h, top))-top
+    if style.free_position and not bands:
+        # The pointer sets the actual centre, including at the canvas edges.
+        x,y=width*(.5+style.x_offset),height*(.5+style.y_offset)
+        anchor=align+3
     clip = ''
     if bands:
         from .comedy_layout import fit_caption

@@ -31,14 +31,14 @@ class TextStyleDialog(tk.Toplevel):
         left=tk.Frame(body,bg=t.BG);left.grid(row=0,column=0,sticky='nsew',padx=(0,14))
         self.preview=StylePreview(left,window,self.preview_draft);self.preview.pack(fill='both',expand=True)
         self.preview.bind('<B1-Motion>',self.drag)
-        t.label(left,'Drag the preview to position text',9,t.MUTED).pack(anchor='w',pady=4)
+        t.label(left,'Drag text anywhere · edges may clip',9,t.MUTED).pack(anchor='w',pady=4)
         self.input=tk.Text(left,height=3,wrap='word',bg=t.CONTROL,fg=t.TEXT,insertbackground=t.CYAN,undo=True)
         self.input.pack(fill='x',pady=4);self.input.insert('1.0',window.edits.text.text)
         self.preview.watch_text(self.input)
         self.position=tk.StringVar(value=window.edits.text.position)
         panel,inner=scrollable_styles(body);panel.grid(row=0,column=1,sticky='nsew')
         initial=window.edits.text.style or CaptionStyle(font_family='Segoe UI',font_size=round(TEXT_SIZES[window.edits.text.size]*1080),
-            bold=False,outline=0,shadow=0,animation='none',background_enabled=True)
+            bold=False,outline=0,shadow=0,animation='none',background_enabled=True,box_width=95,max_lines=4)
         self.styles=StyleControls(inner,self.position,self.preview.refresh,initial,bool(window.edits.comedy_bands))
         self.styles.pack(fill='x')
         self.preview.refresh();self.protocol('WM_DELETE_WINDOW',self.destroy)
@@ -64,8 +64,9 @@ class TextStyleDialog(tk.Toplevel):
             self.styles.variables['band_y'].set(max(0,min(1,(y*height-band.y)/band.height)))
         else:
             self.position.set('Centre');self.styles.variables['alignment'].set('centre')
-            self.styles.variables['x_offset'].set(f'{max(-.4,min(.4,x-.5)):.3f}')
-            self.styles.variables['y_offset'].set(f'{max(-.4,min(.4,y-.5)):.3f}')
+            self.styles.variables['free_position'].set(True)
+            self.styles.variables['x_offset'].set(f'{x-.5:.3f}')
+            self.styles.variables['y_offset'].set(f'{y-.5:.3f}')
 
     def apply(self):
         try:

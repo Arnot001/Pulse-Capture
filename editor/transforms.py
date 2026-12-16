@@ -332,7 +332,7 @@ def video_filters(media, edits, asset=None, text_resources=None, duration=None, 
         current = 'fullframe'
 
     width, height = edits.output_size(media)
-    if edits.text.visible:
+    if edits.text.visible and not (edits.media_clips or edits.overlays):
         graph.append(f'[{current}]{text_filter(width, height, edits.text, text_resources, trim, cuts, source_position, edits.bands(media))}[text]')
         current = 'text'
 
@@ -374,3 +374,14 @@ def video_filters(media, edits, asset=None, text_resources=None, duration=None, 
     tail = 'setpts=PTS-STARTPTS' if sample_fade else 'null'
     graph.append(f'[{current}]{tail}[v]')
     return ';'.join(graph), True
+
+
+def foreground_text(media, edits, resources, trim, cuts, position=None):
+    """Draw captions last, restoring the kept-source clock for timed cues."""
+    if not edits.text.visible or not (edits.media_clips or edits.overlays):
+        return ''
+    width,height=edits.encoded_size(media)
+    draw=text_filter(width,height,edits.text,resources,trim,cuts,position,edits.bands(media))
+    if position is None and edits.speed!=1:
+        return f'setpts=PTS*{edits.speed:.9f},{draw},setpts=PTS/{edits.speed:.9f}'
+    return draw
