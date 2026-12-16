@@ -2,13 +2,23 @@
 
 Click **Background Remover** on the main Pulse Capture dashboard; no project is needed. You can also open it from **Quick Edit → + Add → Photo / Video → Background Remover**. The existing Meme Studio runs in the default browser on this PC. Keep Capture open until the export completes. The standalone Studio also has a **Background Remover** button on the gallery, local clip and editor screens.
 
-1. Choose a library video or import an MP4, MOV, WebM or MKV up to 4 GB. The import makes a local copy.
+1. Choose a library clip or import an MP4, MOV, WebM or MKV up to 4 GB, or a still PNG, JPEG or WebP image up to 50 MB / 50 megapixels. The import makes a local copy.
 2. Choose **Pick from video** and click the background, or use the colour swatch. Increase tolerance to remove more shades. Increase softness for smoother edges and spill removal for reflected colour. Scrub, play or compare with **Show original**. The checkerboard represents transparency.
 3. For ordinary footage of people, choose **Local AI · people** after the optional setup below. Scrub for a single-frame estimate. The export uses previous frames to stabilise the mask. It may miss fine hair, objects or people far from the camera.
-4. Select **WebM · VP9** for smaller overlays or **MOV · ProRes 4444** for a larger editing master. Choose **Remove background & save**. When the video is ready, its filename and exact library location appear with **Save As…** (on browsers that support the file picker), **Download video**, and **Open saved folder**. The result is saved locally regardless of whether you download an extra copy.
+4. Select **WebM · VP9** for smaller video overlays or **MOV · ProRes 4444** for a larger video master. Still images are saved as transparent PNG. Choose **Remove background & save**. When the video is ready, its filename and exact library location appear with **Save As…** (on browsers that support the file picker), **Download video**, and **Open saved folder**. The result is saved locally regardless of whether you download an extra copy.
 5. In **Photo / Video**, click **Add Latest Cutout** to insert the most recently saved cutout at the playhead, or choose **Memes** to select an older one. Drag or resize it on the preview. Adjust its timeline duration as usual. Capture's media track mutes inserted clips. The standalone transparent file keeps audio, encoded as Opus for WebM or PCM for MOV.
 
-The library is at `%LOCALAPPDATA%\PulseMemeStudio\Library`. The remover processes the full source clip, independent of the existing flattened meme canvas, captions or background. An exported cutout can appear black in players that ignore alpha. Use Capture to check it against your footage. Browser playback depends on browser codec support. Scrubbing uses FFmpeg or local AI even for ProRes. During chroma playback the browser approximates the key at preview size and plays source audio by default if supported. The Sound button toggles preview audio only; exports always retain the source audio. Paused frames use FFmpeg. Exports use the original dimensions and frame timestamps. Container and audio codec rounding can add a few milliseconds.
+The library is at `%LOCALAPPDATA%\PulseMemeStudio\Library`. The remover works on the source image or full source clip, independent of the existing flattened meme canvas, captions or background. An exported cutout can appear black in players that ignore alpha. Use Capture to check it against your footage. Browser playback depends on browser codec support. Scrubbing uses FFmpeg or local AI even for ProRes. During chroma playback the browser approximates the key at preview size and plays source audio by default if supported. The Sound button toggles preview audio only; exports always retain the source audio. Paused frames use FFmpeg. Exports use the original dimensions and frame timestamps. Container and audio codec rounding can add a few milliseconds.
+
+## Erase captions and selected areas
+
+1. Choose **Erase areas only** if you want to keep the rest of the original media. Alternatively, remain in **Chroma key** or video **Local AI · people** to combine background removal with selected erase areas.
+2. Click **Draw erase area**, then drag a rectangle directly over a caption or other area of your own or authorised media.
+3. Draw more boxes if needed (up to 20). Use **Undo area**, **Clear areas**, or **Finish drawing** / Escape. The guides are never part of the exported image.
+4. Scrub or play to check the mask. Each selection stays in the same position for the entire video. **Show original** compares the unedited media without changing the export settings.
+5. Click **Erase areas & save** (or **Remove background & save** when combining with chroma/AI). Image cutouts export as PNG; video cutouts remain WebM or MOV with source audio. The **Add Latest Cutout** button accepts both PNG and video.
+
+Erase areas set their alpha to zero. They do not reconstruct pixels hidden by text, track moving objects, or remove separately editable caption layers from an original project. A caption over an opaque subject will leave a transparent hole. Photo processing currently supports chroma key and manual areas; local AI people matting remains video-only.
 
 ## Windows update
 

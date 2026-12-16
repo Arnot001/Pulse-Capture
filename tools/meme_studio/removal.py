@@ -1,6 +1,7 @@
 """Local, source-sized alpha exports for the Meme Studio library."""
 from functools import lru_cache
 import math
+import json
 import os
 from pathlib import Path
 import re
@@ -9,32 +10,66 @@ import tempfile
 import threading
 import uuid
 
-from capture.ffmpeg_backend import discover, process_options
+from capture.ffmpeg_backend import discover, process_options, run
 from editor.media import probe_media
 from editor.imported_media import alpha_decoder
 
 FORMATS = {'.mp4': 'video/mp4', '.mov': 'video/quicktime',
            '.webm': 'video/webm', '.mkv': 'video/x-matroska'}
+IMAGE_FORMATS = {'.png': 'image/png', '.jpg': 'image/jpeg',
+                 '.jpeg': 'image/jpeg', '.webp': 'image/webp'}
+ASSET_FORMATS = {**FORMATS, **IMAGE_FORMATS}
+MAX_REGIONS = 20
 backend = lru_cache(maxsize=1)(discover)
 preview_slot = threading.BoundedSemaphore(2)
 
 
-def source(folder, name):
+def source(folder, name, include_images=False):
     if (not isinstance(name, str) or Path(name).name != name or
-            re.search(r'[\\/:*\x00-\x1f]', name) or Path(name).suffix.lower() not in FORMATS):
-        raise ValueError('Choose a video in your local library.')
+            re.search(r'[\\/:*\x00-\x1f]', name) or Path(name).suffix.lower() not in (ASSET_FORMATS if include_images else FORMATS)):
+        raise ValueError('Choose local media from your library.')
     path = folder / name
     if not path.is_file() or path.is_symlink() or path.resolve().parent != folder.resolve():
-        raise ValueError('Library video unavailable.')
+        raise ValueError('Library media unavailable.')
     return path
 
 
+def image_info(path, ext=None):
+    ext = ext or path.suffix.lower()
+    result = run([backend().ffprobe, '-v','error','-select_streams','v:0',
+                  '-show_entries','stream=codec_name,width,height','-of','json',str(path)], 20)
+    try:
+        stream = json.loads(result.stdout)['streams'][0]
+        width, height = int(stream['width']), int(stream['height'])
+        expected = {'.png':'png', '.jpg':'mjpeg', '.jpeg':'mjpeg', '.webp':'webp'}[ext]
+        if result.returncode or stream['codec_name'] != expected or min(width,height) < 2 or width*height > 50_000_000:
+            raise ValueError('Unsupported image.')
+    except (KeyError, IndexError, TypeError, ValueError) as exc:
+        raise ValueError('Choose a readable PNG, JPEG or WebP still image (up to 50 megapixels).') from exc
+    return dict(kind='image',width=width,height=height,fps=0,duration=0,audio=False)
+
+
+def media_info(path):
+    if path.suffix.lower() in IMAGE_FORMATS:
+        return image_info(path)
+    media = probe_media(backend().ffprobe, path)
+    return dict(kind='video',width=media.width,height=media.height,fps=media.fps,
+                duration=media.duration,audio=media.has_audio)
+
+
 def import_video(folder, name, stream, size):
-    if size > 4 * 1024**3:
-        raise ValueError('Import videos up to 4 GB.')
+    return import_asset(folder, name, stream, size, include_images=False)
+
+
+def import_asset(folder, name, stream, size, include_images=True):
     ext = Path(name).suffix.lower()
-    if ext not in FORMATS:
-        raise ValueError('Choose MP4, MOV, WebM or MKV.')
+    image = ext in IMAGE_FORMATS and include_images
+    if ext not in (ASSET_FORMATS if include_images else FORMATS):
+        raise ValueError('Choose MP4, MOV, WebM, MKV, PNG, JPEG or WebP.' if include_images
+                         else 'Choose MP4, MOV, WebM or MKV.')
+    if size < 1 or size > (50*1024**2 if image else 4*1024**3):
+        raise ValueError('Import images up to 50 MB or videos up to 4 GB.' if image
+                         else 'Import videos up to 4 GB.')
     stem = re.sub(r'[^\w .()-]', '_', Path(name).stem).strip(' .')[:90] or 'video'
     temp = folder / (uuid.uuid4().hex + '.part')
     try:
@@ -45,13 +80,24 @@ def import_video(folder, name, stream, size):
                 if not chunk:
                     raise ValueError('Incomplete import.')
                 if remaining == size:
-                    valid = (chunk[:4] == b'\x1a\x45\xdf\xa3' if ext in ('.webm','.mkv')
-                             else chunk[4:8] in (b'ftyp',b'moov',b'wide',b'mdat',b'free'))
+                    if image:
+                        if ext == '.png':
+                            valid = chunk.startswith(b'\x89PNG\r\n\x1a\n')
+                        elif ext in ('.jpg','.jpeg'):
+                            valid = chunk.startswith(b'\xff\xd8\xff')
+                        else:
+                            valid = chunk.startswith(b'RIFF') and chunk[8:12] == b'WEBP'
+                    else:
+                        valid = (chunk[:4] == b'\x1a\x45\xdf\xa3' if ext in ('.webm','.mkv')
+                                 else chunk[4:8] in (b'ftyp',b'moov',b'wide',b'mdat',b'free'))
                     if not valid:
-                        raise ValueError('File contents do not match this video format.')
+                        raise ValueError('File contents do not match this media format.')
                 out.write(chunk)
                 remaining -= len(chunk)
-        probe_media(backend().ffprobe, temp)
+        if image:
+            image_info(temp, ext)
+        else:
+            probe_media(backend().ffprobe, temp)
         path = folder / (stem + ext)
         if getattr(os.path, 'isreserved', lambda s: Path(s).is_reserved())(path.name):
             path = folder / ('video-' + uuid.uuid4().hex[:8] + ext)
@@ -96,6 +142,38 @@ def key_filter(data):
     return filters
 
 
+def regions(data):
+    values = data.get('regions', [])
+    if not isinstance(values, list) or len(values) > MAX_REGIONS:
+        raise ValueError(f'Choose up to {MAX_REGIONS} erase areas.')
+    checked = []
+    for rect in values:
+        if (not isinstance(rect, list) or len(rect) != 4 or
+                any(type(n) not in (int,float) or not math.isfinite(n) or not 0 <= n <= 1 for n in rect)):
+            raise ValueError('Invalid erase area.')
+        x0,y0,x1,y1 = rect
+        if x1-x0 < .000001 or y1-y0 < .000001:
+            raise ValueError('Drag a non-empty erase area.')
+        checked.append(rect)
+    return checked
+
+
+def region_filter(data):
+    boxes = regions(data)
+    if not boxes:
+        return ''
+    return ','.join(['format=rgba'] + [
+        f'drawbox=x=floor(iw*{x0:.8f}):y=floor(ih*{y0:.8f}):'
+        f'w=ceil(iw*{x1:.8f})-floor(iw*{x0:.8f}):'
+        f'h=ceil(ih*{y1:.8f})-floor(ih*{y0:.8f}):color=black@0:t=fill:replace=1'
+        for x0,y0,x1,y1 in boxes])
+
+
+def apply_regions(filters, data):
+    mask = region_filter(data)
+    return filters + ',' + mask if mask else filters
+
+
 def inputs(path):
     return [backend().ffmpeg, '-hide_banner', '-loglevel', 'error', '-nostdin',
             '-protocol_whitelist','file,pipe', *alpha_decoder(path)]
@@ -104,17 +182,29 @@ def inputs(path):
 def preview(path, data):
     with preview_slot:
         at = number(data, 'time', 86400*7)
+        image = path.suffix.lower() in IMAGE_FORMATS
         if data['mode'] == 'ai':
+            if image:
+                raise ValueError('Use chroma key or erase areas for still images.')
+            mask = region_filter(data)
             from . import matting
-            return matting.preview(path, at, data['device'], backend().ffmpeg)
-        filters = "scale=960:640:force_original_aspect_ratio=decrease:flags=bilinear,format=rgba"
-        if data['mode'] == 'colour':
-            filters += ',' + key_filter(data)
-        elif data['mode'] != 'original':
-            raise ValueError('Choose a preview mode.')
-        command = [*inputs(path), '-ss', str(at), '-i', str(path), '-map','0:v:0',
-                   '-frames:v','1','-vf',filters,'-c:v','png','-pix_fmt','rgba','-f','image2pipe','pipe:1']
-        result = subprocess.run(command, capture_output=True, timeout=40, **process_options())
+            raw = matting.preview(path, at, data['device'], backend().ffmpeg)
+            if not mask:
+                return raw
+            command = [backend().ffmpeg,'-v','error','-f','image2pipe','-i','pipe:0',
+                       '-frames:v','1','-vf',mask,'-c:v','png','-pix_fmt','rgba','-f','image2pipe','pipe:1']
+            result = subprocess.run(command, input=raw, capture_output=True, timeout=40, **process_options())
+        else:
+            filters = "scale=960:640:force_original_aspect_ratio=decrease:flags=bilinear,format=rgba"
+            if data['mode'] == 'colour':
+                filters += ',' + key_filter(data)
+            elif data['mode'] not in ('original','region'):
+                raise ValueError('Choose a preview mode.')
+            if data['mode'] != 'original':
+                filters = apply_regions(filters,data)
+            command = [*inputs(path), '-ss', str(0 if image else at), '-i', str(path), '-map','0:v:0',
+                       '-frames:v','1','-vf',filters,'-c:v','png','-pix_fmt','rgba','-f','image2pipe','pipe:1']
+            result = subprocess.run(command, capture_output=True, timeout=40, **process_options())
         if result.returncode or not result.stdout:
             raise ValueError('Cannot preview this frame. Try an earlier time.')
         return result.stdout
@@ -188,34 +278,46 @@ class Job:
 
     def run(self, path, data):
         try:
-            media = probe_media(backend().ffprobe, path)
+            image = path.suffix.lower() in IMAGE_FORMATS
+            media = media_info(path)
             ext = data['format']
-            options = encoding(ext)
+            boxes = regions(data)
+            mode = data['mode']
+            if mode == 'region' and not boxes:
+                raise ValueError('Draw an erase area first.')
+            if image and ext != 'png':
+                raise ValueError('Save still images as transparent PNG.')
+            if image and mode == 'ai':
+                raise ValueError('Use chroma key or erase areas for still images.')
+            options = ['-frames:v','1','-c:v','png','-pix_fmt','rgba','-update','1'] if image else encoding(ext)
             target = path.with_name(f'{path.stem[:80]}-cutout-{uuid.uuid4().hex[:8]}.{ext}')
             with tempfile.TemporaryDirectory(dir=path.parent, prefix='.render-') as temp:
                 output = Path(temp) / ('render.' + ext)
                 command = [*inputs(path), '-i',str(path)]
                 start = 0
-                if data['mode'] == 'ai':
+                if mode == 'ai':
                     from . import matting
                     mask = Path(temp) / 'mask.nut'
                     self.info.update(phase='Loading local AI')
-                    matting.mask_video(path, mask, data['device'], self, media.duration)
+                    matting.mask_video(path, mask, data['device'], self, media['duration'])
                     start = 80
+                    graph = apply_regions('[video][mask]alphamerge',data)
                     command += ['-i',str(mask),'-filter_complex',
                                 '[0:v:0]split[video][ref];[1:v:0][ref]scale=rw:rh:flags=bicubic[mask];'
-                                '[video][mask]alphamerge[out]', '-map','[out]']
-                elif data['mode'] == 'colour':
-                    command += ['-vf',key_filter(data),'-map','0:v:0']
+                                + graph + '[out]', '-map','[out]']
+                elif mode in ('colour','region'):
+                    filters = key_filter(data) if mode == 'colour' else 'format=rgba'
+                    command += ['-vf',apply_regions(filters,data),'-map','0:v:0']
                 else:
                     raise ValueError('Choose a removal mode.')
-                command += ['-map','0:a?', '-fps_mode','passthrough', *options,
-                            '-progress','pipe:1','-nostats',str(output)]
-                self.encode(command, media.duration, start)
-                result = probe_media(backend().ffprobe, output)
-                if (sorted((result.width,result.height)) != sorted((media.width,media.height)) or
-                        result.has_audio != media.has_audio or
-                        abs(result.duration-media.duration) > max(.15,2/media.fps)):
+                if not image:
+                    command += ['-map','0:a?', '-fps_mode','passthrough']
+                command += [*options,'-progress','pipe:1','-nostats',str(output)]
+                self.encode(command, media['duration'] or 1, start)
+                result = media_info(output)
+                if (sorted((result['width'],result['height'])) != sorted((media['width'],media['height'])) or
+                        result['audio'] != media['audio'] or
+                        (not image and abs(result['duration']-media['duration']) > max(.15,2/media['fps']))):
                     raise ValueError('Export did not preserve the source dimensions, duration or audio.')
                 with self.lock:
                     self.check()

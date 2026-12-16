@@ -49,13 +49,14 @@ def favourites():
     except Exception:
         return []
 
-def library():
+def library(include_images=False):
+    formats = removal.ASSET_FORMATS if include_images else removal.FORMATS
     return [
         {"title": p.stem.removeprefix("clipkaboom-").removesuffix("-sd").replace("-", " ").capitalize(), "name": p.name,
          "path": str(p), "local": True}
         for p in sorted(LIB.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True)
         if p.is_file() and not p.is_symlink()
-        and p.suffix.lower() in removal.FORMATS
+        and p.suffix.lower() in formats
     ]
 
 def search(params):
@@ -955,10 +956,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(search(params))
 
             elif route == "removal-info":
-                path = removal.source(LIB, params.get("name"))
-                media = removal.probe_media(removal.backend().ffprobe, path)
-                self.reply(dict(width=media.width, height=media.height, fps=media.fps,
-                                duration=media.duration, audio=media.has_audio))
+                path = removal.source(LIB, params.get("name"), include_images=True)
+                self.reply(removal.media_info(path))
 
             elif route == "removal-status":
                 self.reply(removal.job.info.copy())
@@ -989,8 +988,8 @@ class Handler(BaseHTTPRequestHandler):
             elif route == "favourites":
                 self.reply(favourites())
 
-            elif route == "library":
-                self.reply(library())
+            elif route in ("library", "removal-library"):
+                self.reply(library(include_images=route == "removal-library"))
 
             elif route == "media":
                 self.media(params.get("name", ""))
@@ -1004,10 +1003,10 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({"error": str(exc)}, 400)
 
     def media(self, name):
-        path = removal.source(LIB, name)
+        path = removal.source(LIB, name, include_images=True)
         size = path.stat().st_size
         if not size:
-            raise ValueError("Empty video")
+            raise ValueError("Empty media")
 
         start, end = 0, size - 1
         partial = False
@@ -1029,7 +1028,7 @@ class Handler(BaseHTTPRequestHandler):
             partial = True
 
         self.send_response(206 if partial else 200)
-        self.send_header("Content-Type", removal.FORMATS[path.suffix.lower()])
+        self.send_header("Content-Type", removal.ASSET_FORMATS[path.suffix.lower()])
         self.send_header("Accept-Ranges", "bytes")
         self.send_header("Content-Length", str(end-start+1))
         if partial:
@@ -1057,8 +1056,9 @@ class Handler(BaseHTTPRequestHandler):
             if size < 1:
                 raise ValueError("Empty request")
 
-            if route == "import":
-                name = removal.import_video(LIB, params.get("name", ""), self.rfile, size)
+            if route in ("import", "removal-import"):
+                name = removal.import_asset(LIB, params.get("name", ""), self.rfile, size,
+                                            include_images=route == "removal-import")
                 self.reply({"ok": True, "name": name})
 
             elif route in ("removal-preview", "removal-start", "removal-cancel"):
@@ -1068,7 +1068,7 @@ class Handler(BaseHTTPRequestHandler):
                 if route == "removal-cancel":
                     self.reply(removal.job.cancel())
                 else:
-                    path = removal.source(LIB, data.get("name"))
+                    path = removal.source(LIB, data.get("name"), include_images=True)
                     if route == "removal-start":
                         self.reply(removal.job.start(path, data))
                     else:

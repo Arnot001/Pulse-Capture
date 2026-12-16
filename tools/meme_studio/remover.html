@@ -16,7 +16,10 @@ label{display:block;margin:15px 0 6px}select,input[type=range],progress,.primary
 input[type=color]{height:39px;width:60px;cursor:pointer;border:0;background:transparent}
 output,a{color:#00d9ff}output{float:right}small,p{color:#a4b8cb;line-height:1.5;overflow-wrap:anywhere}
 .primary{background:#007e9a;font-weight:600;margin:14px 0 8px}
-#stage{display:grid;place-items:center;height:clamp(280px,64vh,920px);background:#070b10;overflow:hidden;border-radius:9px;margin:12px 0}
+#stage{position:relative;display:grid;place-items:center;height:clamp(280px,64vh,920px);background:#070b10;overflow:hidden;border-radius:9px;margin:12px 0}
+#frame{touch-action:none}#maskGuide{position:absolute;pointer-events:none;overflow:visible}#maskGuide rect{fill:#55dded20;stroke:#55dded;stroke-width:2;stroke-dasharray:6 4;vector-effect:non-scaling-stroke}
+#areaTools{margin-top:10px;gap:7px}#areaCount{color:#a4b8cb;font-size:12px}
+#draw[aria-pressed="true"]{border-color:#55dded;background:#005b70}
 canvas{max-width:100%;max-height:100%;min-height:0;min-width:0;background:conic-gradient(#344052 25%,#222c39 0 50%,#344052 0 75%,#222c39 0) 0 0/28px 28px}
 #library,#time{flex:1;min-width:110px}#message{color:#79e4f6;white-space:pre-wrap}
 #cancel{width:100%}
@@ -32,16 +35,22 @@ canvas{max-width:100%;max-height:100%;min-height:0;min-width:0;background:conic-
 </style></head>
 <body><header><h1>PULSE / BACKGROUND REMOVER</h1><div class="row"><button id="libraryFolder">Open meme folder</button><a href="./">Meme Studio</a></div></header>
 <main><section>
-<div class="row"><select id="library" aria-label="Library video"></select>
-<button id="import">Choose video…</button><input id="file" type="file" accept=".mp4,.webm,.mov,.mkv" hidden></div>
-<div id="stage"><canvas id="frame" width="0" height="0"></canvas><span id="empty">Choose a library clip or import a video</span></div>
+<div class="row"><select id="library" aria-label="Library media"></select>
+<button id="import">Choose image / video…</button><input id="file" type="file" accept=".mp4,.webm,.mov,.mkv,.png,.jpg,.jpeg,.webp" hidden></div>
+<div class="row" id="areaTools">
+<button id="draw" aria-pressed="false" disabled>Draw erase area</button>
+<button id="undoArea" disabled>Undo area</button><button id="clearAreas" disabled>Clear areas</button>
+<span id="areaCount">0 erase areas</span>
+</div>
+<div id="stage"><canvas id="frame" width="0" height="0"></canvas><span id="empty">Choose a library clip or import an image or video</span>
+<svg id="maskGuide" viewBox="0 0 1000 1000" preserveAspectRatio="none" hidden aria-hidden="true"></svg></div>
 <div class="row"><button id="play" disabled>Play</button><input type="range" id="time" aria-label="Frame time" min="0" max="0" step=".001" value="0" disabled>
 <span id="clock">0.00 s</span><button id="sound" disabled>Sound on</button><button id="original" disabled>Show original</button></div>
 <p id="info"></p><p id="message" role="status"></p>
 <video id="video" hidden playsinline></video>
 </section>
 <aside>
-<select id="mode" aria-label="Removal method"><option value="colour">Chroma key</option><option value="ai">Local AI · people</option></select>
+<select id="mode" aria-label="Removal method"><option value="colour">Chroma key</option><option value="ai" id="aiMode">Local AI · people</option><option value="region">Erase areas only</option></select>
 <div id="keyControls">
 <label for="colour">Screen colour</label>
 <div class="row"><input id="colour" type="color" value="#00ff00"><button id="sample">Pick from video</button></div>
@@ -56,13 +65,14 @@ canvas{max-width:100%;max-height:100%;min-height:0;min-width:0;background:conic-
 <p>Isolate people on this device. Scrub to preview a frame. Export uses neighbouring frames to steady edges.</p>
 <select id="device" aria-label="AI acceleration"><option value="auto">Automatic · GPU if available</option><option value="cpu">CPU only</option></select>
 <p>First use requires the optional local AI setup. Processing stays on this computer.</p></div>
-<label for="format">Transparent video</label><select id="format"><option value="webm">WebM · VP9</option><option value="mov">MOV · ProRes 4444</option></select>
+<p id="regionHelp" hidden>Draw a box around the caption or object. Selected areas become transparent for the whole clip, not reconstructed.</p>
+<label for="format" id="formatLabel">Transparent video</label><select id="format"><option value="webm">WebM · VP9</option><option value="mov">MOV · ProRes 4444</option></select>
 <p>Checkerboard means transparent. The saved video keeps its original size and audio.</p>
 <button id="save" class="primary" disabled>Remove background &amp; save</button>
 <progress id="progress" max="100" value="0" hidden></progress>
 <button id="cancel" hidden>Cancel export</button>
 <section id="result" hidden aria-live="polite">
-<h2>✓ Video ready</h2>
+<h2 id="resultTitle">✓ Video ready</h2>
 <p id="savedName"></p>
 <button id="saveAs" class="primary" hidden>Save As…</button>
 <a id="download" class="download">Download video</a>
@@ -76,9 +86,11 @@ const $=id=>document.getElementById(id), video=$('video'), frame=$('frame');
 const ctx=frame.getContext('2d',{willReadFrequently:true});
 const note=text=>$('message').textContent=text;
 let name='', media, original=false, picking=false, active=false, generation=0, timer, ready=false, controller, savedName='';
+let areas=[], drawing=false, anchor=null, draft=null, dragId=null, videoFormat='webm';
+const maxAreas=20;
 const config=()=>({name,mode:$('mode').value,device:$('device').value,format:$('format').value,
   colour:$('colour').value,time:+$('time').value,tolerance:+$('tolerance').value,
-  softness:+$('softness').value,spill:+$('spill').value});
+  softness:+$('softness').value,spill:+$('spill').value,regions:areas.map(a=>a.slice())});
 async function request(url,body){
   const r=await fetch(url,body?{method:'POST',body:body instanceof File?body:JSON.stringify(body)}:{});
   const data=await r.json();
@@ -86,27 +98,91 @@ async function request(url,body){
   return data;
 }
 async function refresh(selected){
-  const list=await request('library');
-  $('library').replaceChildren(new Option('Choose a library video',''),...list.map(c=>new Option(c.name,c.name)));
+  const list=await request('removal-library');
+  $('library').replaceChildren(new Option('Choose a library image or video',''),...list.map(c=>new Option(c.name,c.name)));
   $('library').value=selected||'';
   return list;
 }
+function renderGuides(){
+  const guide=$('maskGuide'), stage=$('stage').getBoundingClientRect(), r=frame.getBoundingClientRect();
+  const hide=!drawing||!frame.width;guide.toggleAttribute('hidden',hide);
+  if(hide)return;
+  Object.assign(guide.style,{left:(r.left-stage.left)+'px',top:(r.top-stage.top)+'px',width:r.width+'px',height:r.height+'px'});
+  const nodes=[...areas,...(draft?[draft]:[])].map(a=>{
+    const shape=document.createElementNS('http://www.w3.org/2000/svg','rect');
+    for(const [key,val] of Object.entries({x:a[0],y:a[1],width:a[2]-a[0],height:a[3]-a[1]}))
+      shape.setAttribute(key,val*1000);
+    return shape;
+  });
+  guide.replaceChildren(...nodes);
+}
 function update(){
-  $('play').disabled=!ready||$('mode').value==='ai'||picking;
+  const mode=$('mode').value, image=media?.kind==='image';
+  $('play').disabled=!ready||image||mode==='ai'||picking||drawing;
   $('sound').disabled=$('play').disabled||!media?.audio;
   $('sound').textContent=video.muted?'Sound off':'Sound on';
   $('sound').setAttribute('aria-pressed',String(!video.muted));
-  $('save').disabled=!media||active||picking;
-  $('time').disabled=$('original').disabled=$('sample').disabled=!media;
+  $('save').disabled=!media||active||picking||!!anchor||(mode==='region'&&!areas.length);
+  $('time').disabled=!media||image;
+  $('original').disabled=$('sample').disabled=!media;
   $('original').textContent=original?'Show cutout':'Show original';
-  $('sample').textContent=picking?'Cancel picker':'Pick from video';
-  frame.style.cursor=picking?'crosshair':'default';
-  $('keyControls').hidden=$('mode').value!=='colour';
-  $('aiControls').hidden=!$('keyControls').hidden;
+  $('sample').textContent=picking?'Cancel picker':image?'Pick from image':'Pick from video';
+  frame.style.cursor=picking||drawing?'crosshair':'default';
+  $('keyControls').hidden=mode!=='colour';
+  $('aiControls').hidden=mode!=='ai';
+  $('regionHelp').hidden=mode!=='region'&&!drawing;
+  $('draw').disabled=!media||!frame.width||active||(!drawing&&areas.length>=maxAreas);
+  $('draw').textContent=drawing?'Finish drawing':'Draw erase area';
+  $('draw').setAttribute('aria-pressed',String(drawing));
+  $('undoArea').disabled=$('clearAreas').disabled=!areas.length||active;
+  $('areaCount').textContent=areas.length+' erase area'+(areas.length===1?'':'s');
+  $('save').textContent=mode==='region'?'Erase areas & save':'Remove background & save';
+  renderGuides();
 }
+function resetDrawing(){
+  drawing=false;anchor=null;draft=null;dragId=null;
+}
+function point(e){
+  const r=frame.getBoundingClientRect();
+  const clamp=n=>Math.max(0,Math.min(1,n));
+  return [clamp((e.clientX-r.left)/r.width),clamp((e.clientY-r.top)/r.height)];
+}
+function rectBetween(a,b){
+  return [Math.min(a[0],b[0]),Math.min(a[1],b[1]),Math.max(a[0],b[0]),Math.max(a[1],b[1])].map(n=>Math.round(n*1e6)/1e6);
+}
+$('draw').onclick=()=>{
+  pause();picking=original=false;
+  if(drawing)resetDrawing();
+  else drawing=true;
+  update();preview();
+};
+frame.addEventListener('pointerdown',e=>{
+  if(!drawing||active||!frame.width||areas.length>=maxAreas||e.button!==0)return;
+  e.preventDefault();anchor=point(e);dragId=e.pointerId;draft=rectBetween(anchor,anchor);
+  frame.setPointerCapture(dragId);update();
+});
+frame.addEventListener('pointermove',e=>{
+  if(!anchor||e.pointerId!==dragId)return;
+  draft=rectBetween(anchor,point(e));renderGuides();
+});
+frame.addEventListener('pointerup',e=>{
+  if(!anchor||e.pointerId!==dragId)return;
+  const box=rectBetween(anchor,point(e)), r=frame.getBoundingClientRect();
+  anchor=draft=dragId=null;
+  if((box[2]-box[0])*r.width>=3&&(box[3]-box[1])*r.height>=3)areas.push(box);
+  if(areas.length>=maxAreas)drawing=false;
+  update();preview();
+});
+frame.addEventListener('pointercancel',()=>{anchor=draft=dragId=null;update()});
+window.addEventListener('keydown',e=>{
+  if(e.key==='Escape'&&drawing){resetDrawing();update();preview()}
+});
+$('undoArea').onclick=()=>{pause();areas.pop();original=false;update();preview()};
+$('clearAreas').onclick=()=>{pause();areas=[];resetDrawing();original=false;update();preview()};
+if(window.ResizeObserver)new ResizeObserver(renderGuides).observe($('stage'));
 function pause(){video.pause();$('play').textContent='Play'}
 async function load(file){
-  pause();ready=false;media=null;name=file;original=picking=false;update();
+  pause();ready=false;media=null;name=file;original=picking=false;areas=[];resetDrawing();update();
   const id=++generation;
   video.removeAttribute('src');video.load();frame.width=0;$('empty').hidden=false;
   $('info').textContent='';note('');
@@ -115,9 +191,17 @@ async function load(file){
     const data=await request('removal-info?name='+encodeURIComponent(file));
     if(id!==generation)return;
     media=data;
-    $('info').textContent=data.width+' × '+data.height+'  ·  '+data.fps.toFixed(2)+' fps  ·  '+data.duration.toFixed(2)+' s  ·  '+(data.audio?'Source audio':'Silent');
-    $('time').max=Math.max(0,data.duration-1/data.fps);$('time').value=0;
-    video.src='media?name='+encodeURIComponent(file);
+    const image=data.kind==='image';
+    $('aiMode').disabled=image;
+    if(image)$('mode').value='region';
+    $('format').replaceChildren(...(image?[new Option('PNG · transparent image','png')]:
+      [new Option('WebM · VP9','webm'),new Option('MOV · ProRes 4444','mov')]));
+    $('format').value=image?'png':videoFormat;
+    $('formatLabel').textContent=image?'Transparent image':'Transparent video';
+    $('info').textContent=data.width+' × '+data.height+(image?'  ·  Still image':
+      '  ·  '+data.fps.toFixed(2)+' fps  ·  '+data.duration.toFixed(2)+' s  ·  '+(data.audio?'Source audio':'Silent'));
+    $('time').max=image?0:Math.max(0,data.duration-1/data.fps);$('time').value=0;
+    if(!image)video.src='media?name='+encodeURIComponent(file);
     update();preview();
   }catch(e){note(e.message)}
 }
@@ -126,7 +210,7 @@ video.onerror=()=>{ready=false;update();if(media)$('info').textContent+='  ·  S
 function show(image){
   $('empty').hidden=true;
   if(frame.width!==image.width||frame.height!==image.height){frame.width=image.width;frame.height=image.height}
-  ctx.clearRect(0,0,frame.width,frame.height);ctx.drawImage(image,0,0);
+  ctx.clearRect(0,0,frame.width,frame.height);ctx.drawImage(image,0,0);update();
 }
 function preview(){
   clearTimeout(timer);controller?.abort();
@@ -142,7 +226,7 @@ function preview(){
       const r=await fetch('removal-preview',{method:'POST',body:JSON.stringify(data),signal:controller.signal});
       if(!r.ok)throw Error((await r.json()).error);
       const image=await createImageBitmap(await r.blob());
-      if(id===generation){show(image);if(!active)note(picking?'Click the screen colour in the original frame.':'')}
+      if(id===generation){show(image);if(!active)note(picking?'Click the screen colour in the original frame.':drawing?'Drag a rectangle over an area to erase. Press Esc when finished.':'')}
       image.close();
     }catch(e){if(id===generation&&e.name!=='AbortError'){frame.width=0;note(e.message)}}
   },120);
@@ -155,7 +239,7 @@ function playFrame(){
   frame.width=Math.round(video.videoWidth*scale);frame.height=Math.round(video.videoHeight*scale);
   $('empty').hidden=true;ctx.drawImage(video,0,0,frame.width,frame.height);
   $('time').value=video.currentTime;$('clock').textContent=video.currentTime.toFixed(2)+' s';
-  if(!original){
+  if(!original&&$('mode').value==='colour'){
     const d=config(), key=d.colour.slice(1).match(/../g).map(x=>parseInt(x,16));
     const image=ctx.getImageData(0,0,frame.width,frame.height),p=image.data;
     for(let i=0;i<p.length;i+=4){
@@ -173,6 +257,10 @@ function playFrame(){
     }
     ctx.putImageData(image,0,0);
   }
+  if(!original)for(const [x0,y0,x1,y1] of areas){
+    const x=Math.floor(x0*frame.width),y=Math.floor(y0*frame.height);
+    ctx.clearRect(x,y,Math.ceil(x1*frame.width)-x,Math.ceil(y1*frame.height)-y);
+  }
   requestAnimationFrame(playFrame);
 }
 $('play').onclick=async()=>{
@@ -184,8 +272,8 @@ video.onended=()=>{pause();preview()};
 $('sound').onclick=()=>{video.muted=!video.muted;update()};
 
 $('time').oninput=()=>{pause();preview()};
-$('original').onclick=()=>{picking=false;original=!original;update();preview()};
-$('sample').onclick=()=>{pause();picking=!picking;original=false;frame.width=0;update();preview()};
+$('original').onclick=()=>{picking=false;resetDrawing();original=!original;update();preview()};
+$('sample').onclick=()=>{pause();resetDrawing();picking=!picking;original=false;frame.width=0;update();preview()};
 frame.onclick=e=>{
   if(!picking||!frame.width)return;
   const r=frame.getBoundingClientRect();
@@ -199,16 +287,17 @@ for(const id of ['tolerance','softness','spill','colour','mode','device']){
   $(id).oninput=()=>{
     if(label)label.textContent=$(id).value+'%';
     if(id==='mode')pause();
-    picking=original=false;update();preview();
+    picking=original=false;resetDrawing();update();preview();
   };
 }
+$('format').onchange=()=>{if($('format').value!=='png')videoFormat=$('format').value};
 $('library').onchange=()=>load($('library').value);
 $('import').onclick=()=>$('file').click();
 $('file').onchange=async()=>{
   const file=$('file').files[0];if(!file)return;
   $('import').disabled=true;note('Importing locally…');
   try{
-    const data=await request('import?name='+encodeURIComponent(file.name),file);
+    const data=await request('removal-import?name='+encodeURIComponent(file.name),file);
     await refresh(data.name);await load(data.name);
   }catch(e){note(e.message)}finally{$('file').value='';$('import').disabled=false}
 };
@@ -228,6 +317,9 @@ async function poll(){
 }
 async function showResult(file){
   savedName=file;
+  const image=file.toLowerCase().endsWith('.png');
+  $('resultTitle').textContent=image?'✓ Image ready':'✓ Video ready';
+  $('download').textContent=image?'Download image':'Download video';
   $('savedName').textContent=file;
   const link=$('download');
   link.download=file;
@@ -236,7 +328,7 @@ async function showResult(file){
   $('savedPath').textContent='Saved in your local meme library.';
   $('result').hidden=false;
   $('result').scrollIntoView({block:'nearest',behavior:'smooth'});
-  note('Background removed. Your video is ready.');
+  note('Your '+(image?'image':'video')+' is ready.');
   const videos=await refresh(name);
   const saved=videos.find(v=>v.name===file);
   if(saved)$('savedPath').textContent='Saved to: '+saved.path;
@@ -248,13 +340,14 @@ async function openFolder(){
 $('openFolder').onclick=$('libraryFolder').onclick=openFolder;
 $('saveAs').onclick=async()=>{
   if(!savedName)return;
-  const file=savedName, isMov=file.toLowerCase().endsWith('.mov');
+  const file=savedName, ext=file.slice(file.lastIndexOf('.')).toLowerCase();
+  const mime={'.png':'image/png','.mov':'video/quicktime','.webm':'video/webm'}[ext];
   $('saveAs').disabled=true;
   let writer;
   try{
     const handle=await window.showSaveFilePicker({
       suggestedName:file,
-      types:[{description:'Transparent video',accept:{[isMov?'video/quicktime':'video/webm']:[isMov?'.mov':'.webm']}}]
+      types:[{description:ext==='.png'?'Transparent image':'Transparent video',accept:{[mime]:[ext]}}]
     });
     const response=await fetch('media?name='+encodeURIComponent(file));
     if(!response.ok||!response.body)throw Error('Could not read the saved video.');
@@ -263,11 +356,11 @@ $('saveAs').onclick=async()=>{
     note('Saved another copy of '+file+' to your chosen location.');
   }catch(e){
     if(writer)try{await writer.abort()}catch{}
-    if(e.name!=='AbortError')note('Save As could not finish. Use Download video instead. '+e.message);
+    if(e.name!=='AbortError')note('Save As could not finish. Use the Download button instead. '+e.message);
   }finally{$('saveAs').disabled=false}
 };
 $('save').onclick=async()=>{
-  pause();active=true;update();$('result').hidden=true;savedName='';
+  pause();resetDrawing();active=true;update();$('result').hidden=true;savedName='';
   try{await request('removal-start',config());await poll()}
   catch(e){active=false;update();note(e.message)}
 };

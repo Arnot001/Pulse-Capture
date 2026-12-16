@@ -19,7 +19,7 @@ def latest_cutout(folder):
     candidates = []
     if folder.is_dir():
         for path in folder.iterdir():
-            if not re.fullmatch(r'.+-cutout-[0-9a-f]{8}\.(webm|mov)', path.name, re.IGNORECASE):
+            if not re.fullmatch(r'.+-cutout-[0-9a-f]{8}\.(webm|mov|png)', path.name, re.IGNORECASE):
                 continue
             try:
                 if path.is_file() and not path.is_symlink():
@@ -196,6 +196,7 @@ class ImportedMediaDialog(tk.Toplevel):
                 ('Video clips', '*.mp4 *.mov *.mkv *.webm')]
             options = {}
             if kind == 'meme':
+                choices = [('Memes and cutouts', '*.png *.jpg *.jpeg *.webp *.mp4 *.mov *.mkv *.webm')]
                 library = meme_library()
                 if library.is_dir():
                     options['initialdir'] = str(library)
@@ -215,7 +216,8 @@ class ImportedMediaDialog(tk.Toplevel):
             if path is None:
                 raise ValueError('No saved cutout yet. Open Background Remover and remove a background first.')
             self.insert_paths((str(path),), 'meme')
-            self.message.configure(text=f'Added {path.name}. Drag its MEDIA block to adjust timing. Overlay audio is muted.',
+            audio_note = '' if path.suffix.lower() == '.png' else ' Overlay audio is muted.'
+            self.message.configure(text=f'Added {path.name}. Drag its MEDIA block to adjust timing.{audio_note}',
                                    fg=t.CYAN)
         except (ValueError, OSError) as exc:
             self.message.configure(text=str(exc), fg=t.RED)
