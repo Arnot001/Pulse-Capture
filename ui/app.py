@@ -5,7 +5,7 @@ from queue import Empty, Queue
 import threading
 import time
 import tkinter as tk
-from tkinter import ttk, messagebox, filedialog
+from tkinter import ttk, messagebox, filedialog, simpledialog
 import settings
 from branding import asset_root, watermark_path
 from capture.audio_devices import AudioInventory, discover_audio
@@ -15,19 +15,22 @@ from capture.models import CaptureOptions
 from capture.recorder import Recorder, State
 from capture.privacy_launcher import launch_privacy_screen
 from capture.window_picker import list_windows, validate_window
+from editor.imported_media import PHOTO_EXTENSIONS
 from .region_overlay import RegionOverlay
 from . import theme as t
 
 
 def choose_quick_edit_path(parent, last_file, output_folder):
-    """Always offer the MP4 picker; suggest the latest recording without forcing it."""
+    """Offer images and videos; suggest the previous source without forcing it."""
     latest = Path(last_file) if last_file and Path(last_file).is_file() else None
     selected = filedialog.askopenfilename(
         parent=parent,
         initialdir=str(latest.parent if latest else output_folder),
         initialfile=latest.name if latest else '',
-        title='Choose a video to edit',
-        filetypes=(('MP4 video', '*.mp4'), ('All files', '*.*')),
+        title='Choose an image or video to edit',
+        filetypes=(('Images and videos', '*.png *.jpg *.jpeg *.webp *.mp4 *.mov *.mkv *.webm'),
+                   ('Images', '*.png *.jpg *.jpeg *.webp'),
+                   ('Videos', '*.mp4 *.mov *.mkv *.webm'), ('All files', '*.*')),
     )
     return Path(selected) if selected else None
 
@@ -50,6 +53,8 @@ class CaptureApp(tk.Tk):
         self.backend = self.recorder = None
         self.inventory = AudioInventory()
         self.discoveries = Queue()
+        self.image_preparations = Queue()
+        self.image_cancel = None
         self.detecting = False
         self.windows, self.region = [], None
         self.last_file = None
@@ -206,7 +211,7 @@ class CaptureApp(tk.Tk):
         self.message.pack(fill='x', pady=(5, 8))
         actions = tk.Frame(body, bg=t.BG)
         actions.pack(fill='x', pady=(0, 10))
-        self.quick_edit_button = t.button(actions, 'QUICK EDIT  →', self.open_quick_edit, accent=True)
+        self.quick_edit_button = t.button(actions, 'QUICK EDIT · IMAGE / VIDEO', self.open_quick_edit, accent=True)
         self.quick_edit_button.configure(state='disabled')
         self.quick_edit_button.pack(side='left', fill='x', expand=True, padx=(0, 10))
         t.button(actions, 'OPEN FOLDER ↗', self.open_folder).pack(side='right', fill='x', expand=True)
@@ -297,10 +302,12 @@ class CaptureApp(tk.Tk):
         self.after(180, open_overlay)
 
     def refresh_devices(self):
-        if self.detecting or (self.recorder and self.recorder.busy):
+        if self.detecting or self.image_cancel is not None or (self.recorder and self.recorder.busy):
             return
         self.detecting = True
         self.record_button.configure(state='disabled')
+        self.quick_edit_button.configure(state='disabled')
+        self.remover_button.configure(state='disabled')
         self.refresh_button.configure(state='disabled')
         self.status.configure(text='● CHECKING', fg=t.MUTED)
         def work():
@@ -375,7 +382,7 @@ class CaptureApp(tk.Tk):
             self.message.configure(text=f'Could not save preferences: {exc}', fg=t.RED)
 
     def toggle(self):
-        if self.closing or not self.recorder or self.detecting:
+        if self.closing or not self.recorder or self.detecting or self.image_cancel is not None:
             return
         if self.recorder.busy:
             self.recorder.stop()
@@ -463,6 +470,22 @@ class CaptureApp(tk.Tk):
                 self.apply_devices(*self.discoveries.get_nowait())
         except Empty:
             pass
+        try:
+            original, prepared, error = self.image_preparations.get_nowait()
+        except Empty:
+            pass
+        else:
+            self.image_cancel = None
+            if self.closing:
+                self.destroy()
+                return
+            self.set_image_preparing(False)
+            if error:
+                self.show_error(error)
+            else:
+                self.last_file = original
+                self.message.configure(text='Image project ready. Your original photo is untouched.', fg=t.GREEN)
+                self.launch_editor(prepared, image_original=original)
         if self.recorder:
             try:
                 while True:
@@ -509,20 +532,65 @@ class CaptureApp(tk.Tk):
             messagebox.showerror('Background Remover', str(exc), parent=self)
 
     def open_quick_edit(self):
-        if not self.backend or (self.recorder and self.recorder.busy):
+        if not self.backend or self.detecting or self.image_cancel is not None or (self.recorder and self.recorder.busy):
             return
         path = choose_quick_edit_path(self, self.last_file, self.prefs.output)
         if path is None:
             return
+        if path.suffix.lower() in PHOTO_EXTENSIONS:
+            self.open_image_project(path)
+            return
         self.last_file = path
+        self.launch_editor(path)
+
+    def set_image_preparing(self, preparing):
+        enabled = 'disabled' if preparing or not self.backend else 'normal'
+        for button in (self.quick_edit_button, self.remover_button, self.record_button, self.refresh_button):
+            button.configure(state=enabled)
+        if preparing:
+            self.status.configure(text='● PREPARING IMAGE', fg=t.CYAN)
+            self.message.configure(text='Preparing your image timeline…', fg=t.CYAN)
+        else:
+            self.status.configure(text='● READY', fg=t.GREEN)
+
+    def open_image_project(self, path):
+        from editor.image_project import prepare_image, MIN_SECONDS, MAX_SECONDS
+        seconds = simpledialog.askfloat('Image project', 'How long should the image appear (seconds)?',
+                                        initialvalue=10, minvalue=MIN_SECONDS, maxvalue=MAX_SECONDS, parent=self)
+        if seconds is None:
+            return
+        cancel = threading.Event()
+        self.image_cancel = cancel
+        self.set_image_preparing(True)
+        backend = self.backend
+        folder = self.prefs.output / 'Image Project Sources'
+
+        def work():
+            try:
+                prepared = prepare_image(backend, path, seconds, folder, cancel)
+                self.image_preparations.put((path, prepared, None))
+            except Exception as exc:
+                self.image_preparations.put((path, None, str(exc) or 'Image preparation cancelled.'))
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def launch_editor(self, path, image_original=None):
         for editor in self.editors:
             if editor.path == path and not editor.closed:
                 editor.deiconify()
                 editor.lift()
                 return
-        from editor.editor_window import EditorWindow
-        editor = EditorWindow(self, path, self.backend, self.editors.discard)
-        self.editors.add(editor)
+        try:
+            from editor.editor_window import EditorWindow
+            editor = EditorWindow(self, path, self.backend, self.editors.discard)
+            if image_original is not None:
+                editor.output_folder = self.prefs.output
+                editor.source_label.configure(text=f'{image_original.name} · Image project')
+                editor.destination.configure(text='Save new copy in: ' + str(editor.output_folder),
+                                             wraplength=480, justify='left')
+            self.editors.add(editor)
+        except Exception as exc:
+            self.show_error(str(exc))
 
     def open_folder(self):
         try:
@@ -535,7 +603,11 @@ class CaptureApp(tk.Tk):
     def close(self):
         self.persist()
         self.hotkey.close()
-        if self.recorder and self.recorder.busy:
+        if self.image_cancel is not None:
+            self.closing = True
+            self.image_cancel.set()
+            self.message.configure(text='Cancelling image preparation…', fg=t.MUTED)
+        elif self.recorder and self.recorder.busy:
             self.closing = True
             self.recorder.stop()
         else:

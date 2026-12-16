@@ -166,9 +166,18 @@ locations and are never edited, moved, or uploaded.
 
 ## Quick Edit
 
-Click **Quick Edit** after recording to open the latest video. You can also
-click it after startup to choose an existing MP4 once the recording engine is
-ready. Editing opens in a separate window.
+Click **Quick Edit · Image / Video** once the recording engine is ready. Choose
+a video or a PNG, JPEG or WebP photo directly. For a still image, enter the
+duration (10 seconds by default, 0.5–600 seconds). Capture automatically
+prepares a silent 30 fps timeline without changing the photo. It keeps the
+image's aspect ratio, pads odd dimensions if needed and limits very large
+photos to a 3840-pixel longest edge. Transparent pixels sit on a black canvas.
+
+The prepared video is kept in the recording folder's **Image Project Sources**
+subfolder so saved editing projects can reopen it; keep that source file with
+your project. The finished edit exports to the normal recording folder by
+default, not to that subfolder. You can add memes, text, music and media in
+Quick Edit as usual. Editing opens in a separate window.
 
 1. Click the timeline to scrub through the recording. The white line is the
    playhead; cyan handles mark the section to keep.
