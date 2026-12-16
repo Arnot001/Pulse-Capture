@@ -1,6 +1,10 @@
 """Small direct-manipulation layer over the existing Quick Edit canvas."""
 from dataclasses import replace
 import math
+import tkinter as tk
+import threading
+from queue import Queue
+from .overlay_crop import FULL, find_bars, drag_edge
 
 from .privacy_preview import PrivacyPreview
 from .reaction_geometry import clamp, positioned, visual_bounds
@@ -21,6 +25,7 @@ class ReactionPreview(PrivacyPreview):
         self.media_drag = None
         super().__init__(parent, on_crop, on_privacy, on_zoom, **kwargs)
         self.bind('<Escape>', self.cancel_visual_drag)
+        self.bind('<Button-3>',self.crop_menu)
 
     def context(self):
         w = self.window
@@ -125,6 +130,69 @@ class ReactionPreview(PrivacyPreview):
                 dialog.sync_from_canvas(self.selected_media_index)
         self.draw_overlay()
 
+    def crop_menu(self,event):
+        if not self.media_ready() or self.media_drag:return
+        for i in reversed(range(len(self.window.edits.media_clips))):
+            cue=self.window.edits.media_clips[i]
+            rect=self.media_rect(cue)
+            if (rect and cue.start<=self.output_time()<cue.end and
+                    rect[0]<=event.x<=rect[2] and rect[1]<=event.y<=rect[3]):
+                self.select_media(i)
+                if hasattr(self,'_crop_menu'):self._crop_menu.destroy()
+                menu=tk.Menu(self,tearoff=False,bg=t.PANEL,fg=t.TEXT)
+                menu.add_command(label='Remove Black Bars',command=lambda:self.auto_crop(i,cue))
+                menu.add_command(label='Reset Overlay Crop',command=lambda:self.commit_crop(i,cue,FULL))
+                self._crop_menu=menu
+                menu.tk_popup(event.x_root,event.y_root)
+                return 'break'
+
+    def commit_crop(self,index,cue,rect):
+        w=self.window
+        if (not self.media_ready() or self.media_drag or self.selected_media_index!=index
+                or index>=len(w.edits.media_clips) or w.edits.media_clips[index]!=cue):
+            w.note.configure(text='Overlay changed. Select it and try again.',fg=t.MUTED)
+            return
+        before=EditSnapshot(w.trim,w.cuts,w.edits)
+        if w.timeline_history is None or w.timeline_history.current!=before:
+            w.timeline_history=EditHistory(before)
+        self.apply_media(replace(cue,crop_rect=rect))
+        w.note.configure(text='Overlay crop updated · drag the side handles to adjust · Ctrl+Z to undo.',fg=t.CYAN)
+
+    def auto_crop(self,index,cue):
+        w=self.window
+        ffmpeg=w.backend.ffmpeg
+        result=Queue()
+        w.note.configure(text='Checking overlay borders…',fg=t.CYAN)
+        def scan():
+            try:result.put(find_bars(ffmpeg,cue))
+            except Exception as exc:result.put(str(exc))
+        def poll():
+            if w.closing:return
+            if result.empty():
+                self.after(75,poll)
+                return
+            rect=result.get()
+            if isinstance(rect,str):w.note.configure(text=rect,fg=t.RED)
+            elif rect==FULL:w.note.configure(text='No consistent black bars found. Drag the edge handles to crop.',fg=t.MUTED)
+            else:self.commit_crop(index,cue,rect)
+        threading.Thread(target=scan,daemon=True).start()
+        self.after(75,poll)
+
+    def crop_handles(self,cue,rect):
+        x,y,x2,y2=rect
+        width,height=x2-x,y2-y
+        if cue.layout=='Cutaway' and cue.source_width:
+            factor=min(width/cue.source_width,height/cue.source_height)
+            sw,sh=cue.source_width*factor,cue.source_height*factor
+            x+=(width-sw)/2
+            y+=(height-sh)/2
+            width,height=sw,sh
+        a,b,c,d=cue.crop_rect
+        l,r=x+a*width,x+c*width
+        top,bottom=y+b*height,y+d*height
+        return (x,y,width,height),[('left',l,(top+bottom)/2),('right',r,(top+bottom)/2),
+                                   ('top',(l+r)/2,top),('bottom',(l+r)/2,bottom)]
+
     def draw_media_guide(self):
         self.delete('media-guide')
         i = self.selected_media_index
@@ -140,6 +208,10 @@ class ReactionPreview(PrivacyPreview):
         for name, x, y in self.media_handles(rect):
             self.create_rectangle(x-5, y-5, x+5, y+5, fill=t.CYAN, outline=t.BG,
                                   tags='media-guide')
+        _,edges=self.crop_handles(cue,rect)
+        for name,x,y in edges:
+            dx,dy=(3,7) if name in ('left','right') else (7,3)
+            self.create_rectangle(x-dx,y-dy,x+dx,y+dy,fill=t.TEXT,outline=t.BG,tags='media-guide')
         self.create_text(rect[0]+5, max(10,rect[1]-9), text=cue.title[:35],
                          anchor='w', fill=t.CYAN, font=(t.FONT,-9,'bold'), tags='media-guide')
         self.tag_raise('media-guide')
@@ -161,6 +233,9 @@ class ReactionPreview(PrivacyPreview):
                 if rect:
                     mode = next((name for name, x, y in self.media_handles(rect)
                                  if abs(event.x-x) <= 9 and abs(event.y-y) <= 9), None)
+                    if mode is None:
+                        _,edges=self.crop_handles(cue,rect)
+                        mode=next((name for name,x,y in edges if abs(event.x-x)<=6 and abs(event.y-y)<=6),None)
         if mode is None:
             index = None
             for i in reversed(range(len(self.window.edits.media_clips))):
@@ -189,7 +264,7 @@ class ReactionPreview(PrivacyPreview):
                                context=self.context()[:3], viewport=self.bounds(),
                                expected=self.window.edits.media_clips, index=index)
         self.window.note.configure(
-            text='Drag media to move · corner handles resize with aspect ratio locked · Esc cancels.',
+            text='Corners resize · white handles crop · right-click to remove black bars · Esc cancels.',
             fg=t.CYAN)
         return True
 
@@ -232,6 +307,11 @@ class ReactionPreview(PrivacyPreview):
         px, py = gesture['point']
         width, height = w.edits.encoded_size(self.media)
         mode = gesture['mode']
+        if mode in ('left','right','top','bottom'):
+            (left,top,sw,sh),_=self.crop_handles(cue,self.media_rect(cue))
+            rect=drag_edge(cue.crop_rect,mode,(event.x-left)/sw,(event.y-top)/sh)
+            self.apply_media(replace(cue,crop_rect=rect))
+            return
         if mode == 'move':
             if cue.layout == 'Cutaway':
                 proposed = replace(cue, layout='Picture in picture', scale=.60)

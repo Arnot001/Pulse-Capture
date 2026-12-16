@@ -39,6 +39,7 @@ class MediaClip:
     has_audio: bool | None = None  # Older projects probe this on use.
     audio_enabled: bool = True
     audio_volume: float = 1.0
+    crop_rect: tuple = (0.,0.,1.,1.)  # left, top, right, bottom in source space
 
     @property
     def duration(self):
@@ -83,6 +84,11 @@ class MediaClip:
         if (type(self.audio_volume) not in (int, float) or
                 not math.isfinite(self.audio_volume) or not 0 <= self.audio_volume <= 2):
             raise ValueError('Overlay volume must be between 0 and 200%.')
+        rect=self.crop_rect
+        if (not isinstance(rect,tuple) or len(rect)!=4 or
+                any(type(v) not in (int,float) or not 0<=v<=1 for v in rect) or
+                rect[2]-rect[0]<.02999 or rect[3]-rect[1]<.02999):
+            raise ValueError('Invalid overlay crop.')
         if self.source_in < 0:
             raise ValueError('Source start cannot be negative.')
         if self.kind == 'photo' and self.source_in != 0:
@@ -235,7 +241,19 @@ def add_media(args, graph, input_label, clips, width, height, *, sample_time=Non
         mark = f'mediain{index}'
         output = f'mediav{index}'
         pts = 0.0 if sample_time is not None else visible_from
-        graph.append(f'[{input_index}:v:0]{sizing},format=rgba,'
+        mask=''
+        if clip.crop_rect!=(0.,0.,1.,1.):
+            # Mask before resampling to keep the subject fixed and avoid black seams.
+            l,t,r,b=clip.crop_rect
+            mask='format=rgba,'
+            for axis,amount,reverse in [('w',l,False),('w',1-r,True),('h',t,False),('h',1-b,True)]:
+                if amount<=0:continue
+                span=f'ceil(i{axis}*{amount:.10f})'
+                start=f'i{axis}-{span}' if reverse else '0'
+                box=f'{start}:0:{span}:ih' if axis=='w' else f'0:{start}:iw:{span}'
+                mask+=f'drawbox={box}:color=black@0:t=fill:replace=1,'
+            if clip.layout=='Cutaway':sizing=sizing.replace('color=black','color=black@0')
+        graph.append(f'[{input_index}:v:0]{mask}{sizing},format=rgba,'
                      f'trim=duration={remaining:.9f},setpts=PTS-STARTPTS+{pts:.9f}/TB[{mark}]')
         enable = '' if sample_time is not None else (
             f":enable='gte(t,{visible_from:.9f})*lt(t,{clip.end:.9f})'")

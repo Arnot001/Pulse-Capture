@@ -16,6 +16,7 @@ from editor.transforms import EditOptions
 class FakeMediaCanvas:
     media_ready = ReactionPreview.media_ready
     media_rect = ReactionPreview.media_rect
+    crop_handles = ReactionPreview.crop_handles
     output_time = ReactionPreview.output_time
     output_point = ReactionPreview.output_point
     context = ReactionPreview.context
@@ -122,6 +123,19 @@ class CanvasMediaInteractionTests(unittest.TestCase):
         self.assertAlmostEqual(moved.scale, .6)
         self.assertGreaterEqual(moved.x, 0)
         self.assertLessEqual(moved.y, 1)
+
+    def test_edge_drag_only_crops_overlay_and_undo_restores_it(self):
+        c=self.canvas
+        original=c.window.edits
+        clip=original.media_clips[0]
+        c.select_media(0)
+        x,y,right,bottom=c.media_rect(clip)
+        middle=(y+bottom)/2
+        self.assertTrue(c.begin_media(self.event(x,middle)))
+        c.move_media(self.event(x+(right-x)/4,middle))
+        c.window.timeline_history.end()
+        self.assertEqual(c.window.edits.media_clips[0],replace(clip,crop_rect=(.25,0.,1.,1.)))
+        self.assertEqual(c.window.timeline_history.undo().edits,original)
 
     def test_outside_click_deselects_without_changing_edit_state(self):
         c = self.canvas
