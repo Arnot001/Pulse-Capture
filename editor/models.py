@@ -66,3 +66,20 @@ class TrimRange:
             raise ValueError('End must be after Start.')
         if self.duration < min(1 / media.fps, media.duration) - 0.0005:
             raise ValueError('Keep at least one frame of video.')
+
+
+def trim_from_entries(current, start_text, end_text, media):
+    """Ignore unchanged rounded display text; retain the exact source clock."""
+    start=parse_time(start_text)
+    end=parse_time(end_text)
+    if start == parse_time(format_time(current.start)):
+        start=current.start
+    if end == parse_time(format_time(current.end)):
+        end=current.end
+    # A text field has millisecond precision, while media durations can have
+    # fractional milliseconds. Entering the displayed end means the actual end.
+    if abs(end-media.duration)<=.0005+1e-9:
+        end=media.duration
+    if start<=.0005:
+        start=0.
+    return TrimRange(start,end)

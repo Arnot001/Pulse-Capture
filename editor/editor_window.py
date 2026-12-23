@@ -13,7 +13,7 @@ from .crop_motion import CropMotion
 from .cut_tools import CutTools
 from .export_job import ExportJob
 from .media import probe_media
-from .models import TrimRange, format_time, parse_time
+from .models import TrimRange, format_time, trim_from_entries
 from .preview import Preview
 from .playback_preview import PlaybackPreview
 from .audio_preview import AudioPlayback
@@ -1128,7 +1128,7 @@ class EditorWindow(tk.Toplevel):
         try:
             self.overlay_tools.commit_text()
             self.edits.validate(self.media)
-            trim = TrimRange(parse_time(self.start_text.get()), parse_time(self.end_text.get()))
+            trim = trim_from_entries(self.trim,self.start_text.get(),self.end_text.get(),self.media)
             self.update_trim(trim)
             return True
         except ValueError as exc:

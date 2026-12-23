@@ -128,14 +128,21 @@ def remap_state(state, old, new, origins=None):
     total=sum(c.duration for c in new)
     old_total=sum(c.duration for c in old)
     exclusions=[(r.start,r.end) for r in state.cuts.ranges]
-    if state.trim.start>0: exclusions.append((0,state.trim.start))
-    if state.trim.end<old_total: exclusions.append((state.trim.end,old_total))
+    # Saved projects from older builds can contain trim endpoints rounded
+    # to the millisecond by Play or a text-field commit. Do not turn that
+    # rounding into a phantom sub-frame cut when splitting or reordering.
+    endpoint_tolerance=.0005+1e-9
+    if state.trim.start>endpoint_tolerance: exclusions.append((0,state.trim.start))
+    if old_total-state.trim.end>endpoint_tolerance: exclusions.append((state.trim.end,old_total))
     ranges=sorted((a,b) for x,y in exclusions for a,b,_ in mapped_intervals(old,new,x,y,origins))
     merged=[]
     for a,b in ranges:
         if merged and a<=merged[-1][1]+1e-8: merged[-1]=(merged[-1][0],max(b,merged[-1][1]))
         else: merged.append((a,b))
-    cuts=CutPlan(tuple(CutRange(a,b) for a,b in merged))
+    # Mapping exact clip boundaries may produce ulp-sized intersections.
+    # Clamp/drop those numerical artifacts only; retain genuine cut ranges.
+    cuts=CutPlan(tuple(CutRange(max(0,a),min(total,b)) for a,b in merged
+                       if min(total,b)-max(0,a)>1e-8))
     trim=TrimRange(0,total)
     edits=replace(state.edits,sequence=new)
     output_total=cuts.kept_duration(trim)/edits.speed

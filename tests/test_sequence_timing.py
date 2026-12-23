@@ -14,7 +14,7 @@ from editor.cuts import CutPlan, CutRange
 from editor.edit_history import EditHistory, EditSnapshot
 from editor.ffmpeg_export import build_export_command
 from editor.media import probe_media
-from editor.models import MediaInfo, TrimRange
+from editor.models import MediaInfo, TrimRange, format_time, parse_time, trim_from_entries
 from editor.preview import preview_command
 from editor.project_file import load_project, save_project
 from editor.sequence import SourceClip, positions, project_media, remap_state, split_clip
@@ -32,6 +32,31 @@ def example():
 
 
 class TimelineTimingTests(unittest.TestCase):
+    def test_repeated_image_cuts_after_play_dont_create_phantom_cut(self):
+        seq=tuple(SourceClip(str(i),MediaInfo(Path(f'{i}.mp4'),5,160,90,30,False),
+                             0,d,still=True) for i,d in enumerate((5.85,5.07,23.4152)))
+        media=project_media(seq)
+        # The previous Play/entry code round-tripped 34.3352 through 34.335.
+        rounded=TrimRange(0,parse_time(format_time(media.duration)))
+        state=EditSnapshot(rounded,CutPlan(),EditOptions(sequence=seq))
+        self.assertLess(rounded.end,media.duration)
+        for point in (9.971,6.37,10.36,2.129,20.007,29.982):
+            old=state.edits.sequence
+            i=next(i for i,(_,a,b) in enumerate(positions(old)) if a<point<b)
+            new,origins=split_clip(old,i,point)
+            state=remap_state(state,old,new,origins)
+            media=project_media(new)
+            state.cuts.validate_selection(media,state.trim)
+            self.assertEqual(state.cuts.ranges,())
+            self.assertAlmostEqual(media.duration,34.3352)
+            self.assertEqual(trim_from_entries(state.trim,format_time(state.trim.start),
+                                               format_time(state.trim.end),media),state.trim)
+        # Real trims must survive the unchanged display and still be honored.
+        current=TrimRange(.123456,30.234567)
+        self.assertEqual(trim_from_entries(current,format_time(current.start),
+                                           format_time(current.end),media),current)
+        self.assertEqual(trim_from_entries(current,'1.0','30.0',media),TrimRange(1,30))
+
     def test_long_clip_moves_using_original_pointer_centres(self):
         seq=example()
         bounds=output_bounds(seq,CutPlan(),TrimRange(0,15),1)
@@ -135,6 +160,14 @@ class TimelineTimingRenderTests(unittest.TestCase):
             extended=trimmed_clip(clips,0,'right',6,CutPlan(),TrimRange(0,6),1)
             parts,_=split_clip(extended,0,5.5)
             reordered=moved_clip(parts,1,2)
+            initial=EditSnapshot(TrimRange(0,7),CutPlan(),EditOptions(sequence=reordered))
+            first,origins=split_clip(reordered,0,2.137)
+            changed=remap_state(initial,reordered,first,origins)
+            second,origins=split_clip(first,1,4.731)
+            changed=remap_state(changed,first,second,origins)
+            changed.cuts.validate_selection(project_media(second),changed.trim)
+            self.assertEqual(changed.cuts.ranges,())
+            reordered=second
             media=project_media(reordered)
             edits=EditOptions(sequence=reordered)
             state=EditSnapshot(TrimRange(0,7),CutPlan(),edits)
