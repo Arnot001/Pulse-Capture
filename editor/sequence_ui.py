@@ -4,13 +4,14 @@ from pathlib import Path
 from queue import Queue, Empty
 import threading
 import tkinter as tk
-from tkinter import filedialog, simpledialog, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 from uuid import uuid4
 from ui import theme as t
 from .edit_history import EditSnapshot, EditHistory
 from .models import format_time, parse_time
 from .sequence import SourceClip, positions, project_media, split_clip, remap_state, validate_sequence
 from .timeline_edits import TimelineBlock, output_time
+from .sequence_import import CLIP_FILE_TYPES, IMAGE_CLIP_SECONDS, import_sequence_clips
 
 
 class SequenceControls:
@@ -97,26 +98,38 @@ class SequenceControls:
 
     def add(self,paths=None):
         if not self.ready():return
-        paths=paths or filedialog.askopenfilenames(parent=self.w,title='Append video clips',filetypes=[('Videos','*.mp4 *.mov *.mkv *.webm *.avi *.m4v'),('All files','*.*')])
+        if paths is None:
+            paths=filedialog.askopenfilenames(parent=self.w,title='Append video or image clips',
+                                              filetypes=CLIP_FILE_TYPES)
+        elif isinstance(paths,(str,Path)):
+            paths=(paths,)
+        paths=tuple(paths)
         if not paths:return
         if len(self.clips())+len(paths)>64:
             self.w.note.configure(text='Keep this project to 64 clips or fewer.',fg=t.RED);return
         self.loading=True
         self.w.note.configure(text=f'Checking {len(paths)} new clip(s)…',fg=t.CYAN)
+        backend=self.w.backend
+        # Match the existing image-first editor: never place a temporary source
+        # in a disposable directory, because saved projects reference it.
+        image_folder=Path(self.w.output_folder)/'Image Project Sources'
         def probe():
-            from .media import probe_media
-            try: self.results.put((tuple(SourceClip.from_media(probe_media(self.w.backend.ffprobe,Path(path))) for path in paths),None))
-            except Exception as exc:self.results.put((None,str(exc)))
+            try:self.results.put(import_sequence_clips(backend,paths,image_folder))
+            except Exception as exc:self.results.put(((),(f'Could not import clips: {exc}',)))
         threading.Thread(target=probe,daemon=True,name='Pulse clip metadata').start()
         self.w.after(60,self.poll_import)
 
     def poll_import(self):
         if self.w.closed or self.w.closing:return
-        try: clips,error=self.results.get_nowait()
+        try: clips,errors=self.results.get_nowait()
         except Empty:self.w.after(60,self.poll_import);return
         self.loading=False
-        if error:self.w.note.configure(text=error,fg=t.RED);return
-        self.change(self.clips()+clips, message=f'Added {len(clips)} clip(s).')
+        if clips:
+            self.change(self.clips()+clips, message=(
+                f'Added {len(clips)} clip(s). Images appear for {IMAGE_CLIP_SECONDS:g}s; trim to adjust.'))
+        if errors:
+            if not clips:self.w.note.configure(text=errors[0],fg=t.RED)
+            messagebox.showwarning('Clips could not be added','\n\n'.join(errors),parent=self.w)
 
     def record(self,before,after):
         w=self.w
