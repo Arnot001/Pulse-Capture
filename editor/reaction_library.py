@@ -350,20 +350,31 @@ class ReactionLibrary:
         allowed = ('.wav', '.mp3') if kind == 'sfx' else ('.gif',)
         if kind not in ('sfx', 'gif') or path.suffix.lower() not in allowed:
             raise ValueError('Import WAV/MP3 sound or an animated GIF.')
-        if not 0 < path.stat().st_size <= 20*1024*1024:
-            raise ValueError('Imports must be at most 20 MB.')
+        if path.stat().st_size <= 0:
+            raise ValueError('Choose a non-empty media file.')
+        if kind == 'gif' and path.stat().st_size > 20*1024*1024:
+            raise ValueError('GIF imports must be at most 20 MB.')
         self.root.mkdir(parents=True, exist_ok=True)
         # Probe and decode an owned snapshot: the selected source may change during import.
         with tempfile.TemporaryDirectory(prefix='import-', dir=self.root) as temporary:
             source = Path(temporary)/('source'+path.suffix.lower())
-            with path.open('rb') as stream:
-                data = stream.read(20*1024*1024+1)
-            if len(data) > 20*1024*1024:
-                raise ValueError('Import grew beyond 20 MB.')
-            source.write_bytes(data)
-            gif_info = inspect_gif(data) if kind == 'gif' else None
-            asset_id = 'import.'+hashlib.sha256(data).hexdigest()[:32]
-            digest = hashlib.sha256(data).hexdigest()
+            if kind == 'gif':
+                with path.open('rb') as stream:
+                    data = stream.read(20*1024*1024+1)
+                if len(data) > 20*1024*1024:
+                    raise ValueError('GIF import grew beyond 20 MB.')
+                source.write_bytes(data)
+                gif_info = inspect_gif(data)
+                digest = hashlib.sha256(data).hexdigest()
+            else:
+                # Copy and hash long audio in bounded chunks rather than loading it into RAM.
+                hasher = hashlib.sha256()
+                with path.open('rb') as stream, source.open('xb') as output:
+                    while chunk := stream.read(1024*1024):
+                        hasher.update(chunk)
+                        output.write(chunk)
+                digest = hasher.hexdigest()
+            asset_id = 'import.'+digest[:32]
             if kind == 'gif':
                 match = next((key for key,item in bundled_gifs().items() if item['sha256']==digest),None)
                 if match: return match
@@ -375,7 +386,7 @@ class ReactionLibrary:
             except ValueError:
                 pass
             base = ['-v', 'error', '-protocol_whitelist', 'file,pipe', '-max_alloc', '67108864']
-            result = subprocess.run([str(ffprobe), *base, '-count_frames', '-show_streams', '-show_format',
+            result = subprocess.run([str(ffprobe), *base, *(['-count_frames'] if kind == 'gif' else []), '-show_streams', '-show_format',
                                      '-of', 'json', str(source)], capture_output=True, timeout=15, **process_options())
             if result.returncode:
                 raise ValueError('This media could not be validated.')
@@ -385,8 +396,10 @@ class ReactionLibrary:
                 raise ValueError('Imports must contain exactly one audio or GIF stream.')
             stream = streams[0]
             duration = float(info.get('format', {}).get('duration') or stream.get('duration', 0))
-            if not math.isfinite(duration) or not 0 < duration <= (15 if kind == 'gif' else 20):
-                raise ValueError('Use GIFs up to 15 seconds or sound effects up to 20 seconds.')
+            if not math.isfinite(duration) or duration <= 0:
+                raise ValueError('Media must have a valid positive duration.')
+            if kind == 'gif' and duration > 15:
+                raise ValueError('Use GIFs up to 15 seconds.')
             if kind == 'gif':
                 w, h, frames = int(stream.get('width', 0)), int(stream.get('height', 0)), int(stream.get('nb_read_frames', 0))
                 if stream.get('codec_name') != 'gif' or not (1 <= w <= 1024 and 1 <= h <= 1024 and 1 <= frames <= 300 and w*h*frames <= 64000000):
@@ -398,28 +411,44 @@ class ReactionLibrary:
                 if stream.get('codec_type') != 'audio' or int(stream.get('channels', 0)) > 8:
                     raise ValueError('Choose a supported audio file with at most 8 channels.')
                 normalized = Path(temporary)/'normalized.wav'
-                subprocess.run([str(ffmpeg), *base, '-nostdin', '-n', '-i', str(source), '-t', '20',
+                subprocess.run([str(ffmpeg), *base, '-nostdin', '-n', '-i', str(source),
                                 '-ac', '2', '-ar', '48000', '-c:a', 'pcm_s16le', str(normalized)],
-                               check=True, capture_output=True, timeout=20, **process_options())
-                # A fixed, bounded gain preserves dynamics and is identical in
-                # audition and export. Never rewrite existing imported assets.
+                               check=True, capture_output=True, timeout=max(60, duration*2+30), **process_options())
+                # Preserve the original fixed-gain normalization, but stream
+                # both passes so long recordings need no duration or RAM cap.
+                peak, squares, count = 0, 0, 0
                 with wave.open(str(normalized), 'rb') as audio:
-                    samples = array('h', audio.readframes(audio.getnframes()))
                     params = audio.getparams()
-                peak = max((abs(v) for v in samples), default=0)
-                rms = math.sqrt(math.fsum(v*v for v in samples)/max(1,len(samples)))
+                    duration = audio.getnframes()/audio.getframerate()
+                    while raw := audio.readframes(262144):
+                        samples = array('h', raw)
+                        peak = max(peak, max((abs(v) for v in samples), default=0))
+                        squares += sum(v*v for v in samples)
+                        count += len(samples)
+                if duration <= 0:
+                    raise ValueError('Audio decoded to an empty file.')
+                rms = math.sqrt(squares/max(1,count))
                 gain = min(4., 32768*.18/rms, 32767*.9/peak) if rms > 58 and peak else 1.
                 gain_db = 20*math.log10(gain)
                 if gain != 1:
-                    with wave.open(str(normalized), 'wb') as audio:
-                        audio.setparams(params)
-                        audio.writeframes(array('h', (round(v*gain) for v in samples)).tobytes())
-                content, suffix = normalized.read_bytes(), '.wav'
+                    adjusted = Path(temporary)/'adjusted.wav'
+                    with wave.open(str(normalized), 'rb') as audio, wave.open(str(adjusted), 'wb') as output:
+                        output.setparams(params)
+                        while raw := audio.readframes(262144):
+                            samples = array('h', raw)
+                            output.writeframesraw(array('h', (round(v*gain) for v in samples)).tobytes())
+                    normalized = adjusted
+                suffix = '.wav'
             with _LOCK:
                 destination = self.root/(asset_id+suffix)
                 if not destination.exists():
-                    with destination.open('xb') as output:
-                        output.write(content)
+                    if kind == 'sfx':
+                        # Temporary directory is on the library's own volume.
+                        # Publish only the complete decoded/normalized file.
+                        os.replace(normalized, destination)
+                    else:
+                        with destination.open('xb') as output:
+                            output.write(content)
                 item = dict(id=asset_id, name=path.stem[:80], category='Imported', kind=kind,
                             suffix=suffix, duration=duration, sha256=digest,
                             source='Local import', licence='User supplied — verify rights', attribution='')

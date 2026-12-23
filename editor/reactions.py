@@ -32,7 +32,8 @@ class SoundCue:
         finite(self.fade_in, 0, 1, 'Fade in')
         finite(self.fade_out, 0, 1, 'Fade out')
         if self.duration is not None:
-            finite(self.duration, .01, 20, 'Sound duration')
+            if type(self.duration) not in (int, float) or not math.isfinite(self.duration) or self.duration < .01:
+                raise ValueError('Sound duration: use a finite number of at least 0.01 seconds.')
         self.length()
         if self.asset_id.startswith('import.'):
             ReactionLibrary().resolve(self.asset_id,'sfx')

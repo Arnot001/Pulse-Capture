@@ -19,6 +19,10 @@ Sound synthesis and FFmpeg auditions run outside the UI thread. Only visible
 list thumbnails and the selected GIF's current frame are decoded.
 
 **IMPORT FILES** accepts multiple WAV/MP3 effects or GIFs in one operation.
+WAV/MP3 audio has no fixed duration or source-size cap; full-length recordings and
+narration are supported, and a cue can use the entire file or a user-specified
+trim duration. Available disk space and supported audio formats still apply.
+GIF decoding retains its existing resource limits.
 The batch reports new files, duplicates and failed files independently. Duplicate
 file content reuses its existing asset ID and preserves its existing metadata.
 A bundled GIF imported again is recognised as the bundled asset.
