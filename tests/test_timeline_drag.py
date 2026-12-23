@@ -141,6 +141,18 @@ class TimelinePointerTests(unittest.TestCase):
         self.assertAlmostEqual(w.changed[-1][2],18)
         w.release(self.event(0,0))
         self.assertEqual(w.ended,1)
+    def test_music_and_narration_can_drag_even_if_they_fill_the_timeline(self):
+        for kind,track in (('music',6),('narration',5)):
+            w=DummyTimeline()
+            w.clip_blocks=(SimpleNamespace(kind=kind,index=0,key=(kind,0),track=track,
+                                           start=0,end=30,label=kind),)
+            y=w.TRACK_TOP+track*w.TRACK_HEIGHT+12
+            event=SimpleNamespace(x=w.block_x(15),y=y)
+            w.begin(event)
+            w.move(SimpleNamespace(x=w.block_x(20),y=y,state=1))
+            self.assertEqual(w.changed[-1],((kind,0),5,30))
+            w.release(event)
+
     def test_left_and_right_handles_resize(self):
         w=DummyTimeline();y=w.TRACK_TOP+3*w.TRACK_HEIGHT+12
         w.begin(self.event(w.block_x(5)+1,y))

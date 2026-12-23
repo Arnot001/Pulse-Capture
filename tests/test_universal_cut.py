@@ -22,7 +22,7 @@ from editor.narration import Narration
 from editor.commentary import CommentaryClip
 from editor.reactions import SoundCue, VisualCue
 from editor.text_overlay import Caption, TextOverlay
-from editor.timeline_edits import blocks, split_timed_block, remove_blocks
+from editor.timeline_edits import blocks, split_timed_block, remove_blocks, change_timing
 from editor.transforms import EditOptions
 from editor.project_file import save_project, load_project
 
@@ -82,6 +82,48 @@ class UniversalCutTests(unittest.TestCase):
         self.assertEqual(w.timeline.selected_key,('music',1))
         self.assertEqual(w.edits.sequence,())
         self.assertEqual(controls.record.call_count,1)
+
+    def test_drag_cut_music_piece_preserves_source_offset_and_other_pieces(self):
+        media=MediaInfo(Path('original.mp4'),10,160,90,30,False)
+        state=EditSnapshot(TrimRange(0,10),CutPlan(),EditOptions(music=Music(enabled=True)))
+        cut,key=split_timed_block(state,('music',0),3,media)
+        cut,key=split_timed_block(cut,key,6,media)
+        cut=remove_blocks(cut,[('music',1)],media)
+        moved=change_timing(cut,('music',1),3,7,media,mode='move')
+        self.assertEqual(moved.edits.music.segments,((0,3),(3,7,6)))
+        trimmed=change_timing(moved,('music',1),4,7,media,mode='left')
+        self.assertEqual(trimmed.edits.music.segments,((0,3),(4,7,7)))
+        split,key=split_timed_block(trimmed,('music',1),5,media)
+        self.assertEqual(split.edits.music.segments,((0,3),(4,5,7),(5,7,8)))
+        history=EditHistory(cut);history.record(moved)
+        self.assertEqual(history.undo(),cut)
+
+    def test_editor_drag_uses_original_audio_offset_on_each_mouse_event(self):
+        from editor.editor_window import EditorWindow
+        from tests.test_timeline_drag import DummyTimeline
+        from unittest.mock import Mock
+        media=MediaInfo(Path('original.mp4'),30,160,90,30,False)
+        state=EditSnapshot(TrimRange(0,30),CutPlan(),
+                           EditOptions(music=Music(enabled=True,segments=((0,5),(10,15)))))
+        timeline=DummyTimeline()
+        w=SimpleNamespace(media=media,trim=state.trim,cuts=state.cuts,edits=state.edits,
+            timeline=timeline,exporter=SimpleNamespace(busy=False),closing=False,
+            timeline_history=None,stop_play=Mock(),music_tools=Mock(),overlay_tools=Mock(),
+            sequence_ui=SimpleNamespace(drag=None),media_dialog=None,request_frame=Mock(),note=Mock())
+        def refresh():
+            timeline.clip_blocks=blocks(w)
+        w.update_timeline=refresh
+        refresh()
+        timeline.on_clip_begin=lambda key:EditorWindow.begin_clip_drag(w,key)
+        timeline.on_clip_change=lambda *args:EditorWindow.change_clip_drag(w,*args)
+        timeline.on_clip_end=lambda:EditorWindow.end_clip_drag(w)
+        y=timeline.TRACK_TOP+6*timeline.TRACK_HEIGHT+12
+        timeline.begin(SimpleNamespace(x=timeline.block_x(12),y=y))
+        timeline.move(SimpleNamespace(x=timeline.block_x(8),y=y,state=1))
+        timeline.move(SimpleNamespace(x=timeline.block_x(9),y=y,state=1))
+        timeline.release(None)
+        self.assertEqual(w.edits.music.segments,((0,5),(7,12,10)))
+        self.assertEqual(w.timeline_history.undo(),state)
 
     def test_click_on_audio_and_music_places_the_playhead(self):
         from tests.test_timeline_drag import DummyTimeline
@@ -148,6 +190,35 @@ class UniversalCutRenderTests(unittest.TestCase):
                 sought=run(*audio_preview_command(ff,media,2.1,hole.trim,edits=hole.edits))
                 samples=array('h',sought)[::2][4800:28800]
                 self.assertAlmostEqual(sum(a<0<=b for a,b in zip(samples,samples[1:]))/.5,880,delta=8)
+
+                if kind in ('music','narration'):
+                    # Cut-aware dragging: move the third-second tone into
+                    # the deleted middle second, keeping its original offset.
+                    moved=change_timing(hole,(kind,1),1,2,media,mode='move')
+                    project=root/(kind+'-moved.json');save_project(project,media,moved)
+                    self.assertEqual(load_project(project),(media,moved))
+                    out=root/(kind+'-moved.mp4')
+                    run(*build_export_command(ff,media,moved.trim,out,moved.edits))
+                    export=run(ff,'-v','error','-i',str(out),'-vn','-ac','2','-ar','48000','-f','s16le','-')
+                    preview=run(*audio_preview_command(ff,media,0,moved.trim,edits=moved.edits))
+                    for raw in (export,preview):
+                        samples=array('h',raw)[::2]
+                        for a,b,pitch in ((.25,.75,440),(1.25,1.75,880),(2.25,2.75,0)):
+                            chunk=samples[round(a*48000):round(b*48000)]
+                            self.assertGreater(len(chunk),0)
+                            if not pitch:self.assertLess(max(map(abs,chunk)),50)
+                            else:self.assertAlmostEqual(sum(a<0<=b for a,b in zip(chunk,chunk[1:]))/(b-a),pitch,delta=8)
+                    sought=run(*audio_preview_command(ff,media,1.1,moved.trim,edits=moved.edits))
+                    samples=array('h',sought)[::2][4800:28800]
+                    self.assertAlmostEqual(sum(a<0<=b for a,b in zip(samples,samples[1:]))/.5,880,delta=8)
+                    # An uncut full-length bed can be shifted and clipped at
+                    # project end instead of being immovable.
+                    shifted=change_timing(state,(kind,0),1,3,media,mode='move')
+                    self.assertEqual([(b.start,b.end) for b in blocks(shifted) if b.kind==kind],[(1,3)])
+                    pcm=run(*audio_preview_command(ff,media,0,shifted.trim,edits=shifted.edits))
+                    samples=array('h',pcm)[::2]
+                    self.assertLess(max(map(abs,samples[12000:36000])),50)
+                    self.assertAlmostEqual(sum(a<0<=b for a,b in zip(samples[60000:84000],samples[60001:84001]))/.5,440,delta=8)
 
     def test_gif_right_piece_keeps_original_frame_phase(self):
         from editor.reaction_library import ReactionLibrary

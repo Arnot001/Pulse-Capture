@@ -10,7 +10,7 @@ from ui import theme as t
 from .media_audition import Audition
 from .music import IMPORT_LABEL, resolve_music_path
 from .music_library import MusicLibrary, LICENCES, description_credit
-from .music_mix import input_loops, filters
+from .music_mix import input_loops, add_music
 
 
 class MusicDetails(tk.Toplevel):
@@ -120,7 +120,9 @@ class MusicDetails(tk.Toplevel):
                 path=resolve_music_path(music)
                 args=[str(ffmpeg),'-v','error','-nostdin','-n']
                 if input_loops(music):args+=['-stream_loop','-1']
-                return args+['-i',str(path),'-af',','.join(filters(music,12)), '-t','12','-ac','2','-ar','48000','-c:a','pcm_s16le',str(destination)]
+                graph=[]
+                add_music(graph,'0:a:0','music',music,12)
+                return args+['-i',str(path),'-filter_complex',';'.join(graph),'-map','[music]', '-t','12','-ac','2','-ar','48000','-c:a','pcm_s16le',str(destination)]
             self.audition.play(command)
         except (ValueError,TypeError) as exc:self.note.configure(text=str(exc),fg=t.RED)
 

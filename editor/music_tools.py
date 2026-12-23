@@ -147,7 +147,7 @@ class MusicTools:
             return
         try:
             music = self._state()
-            if music.track != w.edits.music.track:
+            if music.track != w.edits.music.track or music.imported != w.edits.music.imported:
                 music=replace(music,trim_start=0,trim_end=None,segments=None)
             music.validate()
             w.edits = replace(w.edits, music=music)

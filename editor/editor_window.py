@@ -966,6 +966,8 @@ class EditorWindow(tk.Toplevel):
             self.timeline_history=EditHistory(state)
         self.timeline_history.begin()
         self._timing_drag_key=key
+        self._timing_drag_origin=state
+        self._timing_drag_block=next((b for b in self.timeline.clip_blocks if b.key==key),None)
 
     def change_clip_drag(self, key, start, end):
         if key[0]=='source':
@@ -973,7 +975,11 @@ class EditorWindow(tk.Toplevel):
         if self._timing_drag_key!=key or not self.media or self.exporter.busy:return
         try:
             state=EditSnapshot(self.trim,self.cuts,self.edits)
-            updated=change_timing(state,key,start,end,self.media)
+            if key[0] in ('music','narration'):
+                updated=change_timing(self._timing_drag_origin,key,start,end,self.media,
+                                      mode=self.timeline.clip_drag[1],visible_block=self._timing_drag_block)
+            else:
+                updated=change_timing(state,key,start,end,self.media)
             if updated==state:return
             self.edits=updated.edits
             self.timeline_history.record(updated)
@@ -989,6 +995,7 @@ class EditorWindow(tk.Toplevel):
         if self.timeline_history:self.timeline_history.end()
         if self._timing_drag_key is None:return
         self._timing_drag_key=None
+        self.music_tools.sync();self.music_tools.refresh()
         self.overlay_tools.refresh()
         if self.media_dialog and not self.media_dialog.closed:
             self.media_dialog.refresh()

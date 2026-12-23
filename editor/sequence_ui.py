@@ -34,7 +34,7 @@ class SequenceControls:
         self.anchor_picker=ttk.Combobox(row,textvariable=self.anchor,values=('Follow clips','Project time'),state='readonly',width=13)
         self.anchor_picker.pack(side='right')
         self.anchor_picker.bind('<<ComboboxSelected>>',self.anchor_changed)
-        self.info=t.label(parent,'Click any timed clip · CUT HERE or Ctrl+B · Delete removes selected piece',8,t.MUTED)
+        self.info=t.label(parent,'Drag clip middle to move · edges to trim · CUT HERE or Ctrl+B · Delete removes selected piece',8,t.MUTED)
         self.info.pack(fill='x',before=window.timeline)
         self.scroll=ttk.Scrollbar(parent,orient='horizontal',command=self.scroll_to)
         self.scroll.pack(fill='x')

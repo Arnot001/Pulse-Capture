@@ -8,7 +8,7 @@ from .timeline_alignment import block_edges, align_interval, nearest
 class Timeline(tk.Canvas):
     """Source-clock trim row and output-clock draggable visual/audio tracks."""
 
-    MOVEABLE = frozenset(('source', 'caption', 'overlay', 'sound', 'media', 'commentary'))
+    MOVEABLE = frozenset(('source', 'caption', 'overlay', 'sound', 'media', 'commentary', 'music', 'narration'))
     DELETABLE = frozenset(('source', 'caption', 'overlay', 'sound', 'media', 'commentary', 'music', 'narration', 'crop_key', 'zoom'))
     TRACK_TOP = 68
     TRACK_HEIGHT = 24
@@ -334,7 +334,7 @@ class Timeline(tk.Canvas):
             if self.on_clip_begin:self.on_clip_begin(block.key)
             return
         if selected is not None:
-            # Audio beds and other non-movable items also seek on click.
+            # Non-movable items also seek on click.
             if hasattr(self,'on_output_seek'):self.on_output_seek(self.block_seconds(event.x))
             return
         if event.y >= self.TRACK_TOP:
@@ -384,8 +384,12 @@ class Timeline(tk.Canvas):
             minimum=max(0.001,1/max(1,self.media.fps))
             if mode=='move':
                 duration=end-start
-                new_start=max(0,min(self.output_duration-duration,start+delta))
-                left,right=new_start,new_start+duration
+                if key[0] in ('music','narration'):
+                    new_start=max(0,min(self.output_duration-minimum,start+delta))
+                    left,right=new_start,min(self.output_duration,new_start+duration)
+                else:
+                    new_start=max(0,min(self.output_duration-duration,start+delta))
+                    left,right=new_start,new_start+duration
             elif mode=='left':
                 left=max(0,min(end-minimum,start+delta));right=end
             else:

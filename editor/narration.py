@@ -39,6 +39,18 @@ def add_narration(inputs, graph, base_label, cue, duration, offset=0.0):
     export), and the returned label can be mapped by preview or export.
     """
     length = cue.validate()
+    if cue.segments is not None and any(len(p)==3 for p in cue.segments):
+        from .audio_segments import place_audio, unpack, interval_expr
+        pieces=tuple((a+cue.start,b+cue.start,source) for a,b,source in map(unpack,cue.segments))
+        kept=tuple((max(a,offset)-offset,min(b,offset+duration)-offset)
+                   for a,b,_ in pieces if min(b,offset+duration)>max(a,offset))
+        if not kept:return base_label
+        index=inputs.count('-i')
+        inputs.extend(['-i',str(Path(cue.file).resolve())])
+        graph.append(f'[{index}:a:0]volume={cue.volume:g}[narrationsource]')
+        place_audio(graph,'narrationsource','narrationtrack',pieces,duration,offset)
+        duck=interval_expr(kept)
+        return mix_narration(graph,base_label,cue,duration,duck)
     if cue.start >= duration + offset or cue.start + length <= offset:
         return base_label
     remaining = min(cue.start + length, duration + offset) - max(cue.start, offset)
@@ -61,6 +73,10 @@ def add_narration(inputs, graph, base_label, cue, duration, offset=0.0):
         f"end={skipped+remaining:.9f},asetpts=PTS-STARTPTS,"
         f"{gate}volume={cue.volume:g},adelay={round(delay*48000)}S:all=1[narrationtrack]"
     )
+    return mix_narration(graph,base_label,cue,duration,duck)
+
+
+def mix_narration(graph,base_label,cue,duration,duck):
     if base_label:
         graph.append(f"[{base_label}]aresample=48000,"
                      f"volume='if({duck},"

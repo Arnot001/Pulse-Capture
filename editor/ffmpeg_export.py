@@ -4,7 +4,7 @@ from pathlib import Path
 from branding import watermark_path
 from .cuts import CutPlan
 from .music import resolve_music_path
-from .music_mix import input_loops, filters as music_filters, duck
+from .music_mix import input_loops, filters as music_filters, add_music, duck
 from .crop_motion import motion_crop_filter
 from .transforms import EditOptions, video_filters
 from .polish import fade_seconds, audio_tempo_filters
@@ -143,9 +143,7 @@ def build_export_command(ffmpeg, media, trim, output, edits=None, asset=None,
                 graph.append(f'[{audio_input}]{",".join(source_filters)}[sourcea]')
             else:
                 graph.append(f'[{audio_input}]anull[sourcea]')
-        graph.append(
-            f'[{music_index}:a:0]{",".join(_music_audio_filters(edits, out_duration))}[musica]'
-        )
+        add_music(graph,f'{music_index}:a:0','musica',edits.music,out_duration)
         if media.has_audio:
             source_label, music_label = ('sourcea','musica')
             if edits.music.duck_dialogue:

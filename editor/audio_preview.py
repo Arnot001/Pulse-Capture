@@ -13,7 +13,7 @@ from capture.ffmpeg_backend import process_options
 from .cuts import CutPlan
 from .imported_media import add_media_audio, ffprobe_for, has_edit_audio
 from .music import resolve_music_path
-from .music_mix import input_loops, filters as soundtrack_filters, duck
+from .music_mix import input_loops, add_music, duck
 from .polish import audio_tempo_filters
 from .transforms import EditOptions
 
@@ -72,8 +72,7 @@ def audio_preview_command(ffmpeg, media, source_position, trim, cuts=None,
         source_filters.append('aresample=async=1:first_pts=0')
         graph.append(f'[{combined}]{",".join(source_filters)}[source]')
     if edits.music.enabled:
-        music_filters = soundtrack_filters(edits.music,duration,output_offset,output_offset+duration)
-        graph.append(f'[1:a:0]{",".join(music_filters)}[music]')
+        add_music(graph,"1:a:0","music",edits.music,duration,output_offset,output_offset+duration)
     if media.has_audio and edits.music.enabled:
         source_label,music_label = ('source','music')
         if edits.music.duck_dialogue:

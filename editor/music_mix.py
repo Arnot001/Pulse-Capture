@@ -1,5 +1,6 @@
 """Shared music trim, fades and source-driven dialogue ducking for both outputs."""
 from .polish import fade_seconds
+from dataclasses import replace
 
 
 def input_loops(music):
@@ -34,3 +35,15 @@ def duck(graph, source, music, output):
     graph += [f'[{source}]asplit=2[{output}voice][{output}key]',
               f'[{music}][{output}key]sidechaincompress=threshold=0.035:ratio=8:attack=15:release=280:makeup=1[{output}]']
     return output+'voice', output
+
+
+def add_music(graph,input_label,output,music,duration,offset=0.,total=None):
+    total=total if total is not None else duration
+    if not music.segments or not any(len(p)==3 for p in music.segments):
+        graph.append(f'[{input_label}]'+','.join(filters(music,duration,offset,total))+f'[{output}]')
+        return
+    from .audio_segments import unpack, place_audio
+    extent=max(total,max(source+b-a for a,b,source in map(unpack,music.segments)))
+    base=output+'source'
+    graph.append(f'[{input_label}]'+','.join(filters(replace(music,segments=None),extent))+f'[{base}]')
+    place_audio(graph,base,output,music.segments,duration,offset)

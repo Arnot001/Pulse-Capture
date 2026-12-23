@@ -5,7 +5,7 @@ import math
 from .edit_history import EditSnapshot
 from .pulse_plan import timeline_positions
 from .reaction_library import ReactionLibrary
-from .audio_segments import clipped_segments, split_segments
+from .audio_segments import split_segments, positioned_segments, unpack
 
 
 TRACKS=('VIDEO','MEDIA','CAPTIONS','EMOJIS / GIFS','SOUND EFFECTS','VOICE','MUSIC','MOTION')
@@ -58,15 +58,18 @@ def blocks(state, plan=None, library=None):
     if edits.narration:
         cue=edits.narration
         length=cue.validate()
-        for i,(a,b) in enumerate(cue.segments if cue.segments is not None else ((0.,length),)):
+        for i,piece in enumerate(cue.segments if cue.segments is not None else ((0.,length),)):
+            a,b,_=unpack(piece)
             if min(total,cue.start+b)>cue.start+a:
                 values.append(TimelineBlock('narration',i,5,cue.start+a,min(total,cue.start+b),'Narration'))
     if edits.music.enabled:
         from .timeline_alignment import music_end
         endpoint=music_end(state)
         stop=total if endpoint is None else min(total,endpoint)
-        for i,(a,b) in enumerate(edits.music.segments if edits.music.segments is not None else ((0.,stop),)):
-            if min(stop,b)>a:values.append(TimelineBlock('music',i,6,a,min(stop,b),edits.music.track))
+        for i,piece in enumerate(edits.music.segments if edits.music.segments is not None else ((0.,stop),)):
+            a,b,source=unpack(piece)
+            actual_end=min(total,b,a+max(0,endpoint-source)) if endpoint is not None else min(total,b)
+            if actual_end>a:values.append(TimelineBlock('music',i,6,a,actual_end,edits.music.track))
     for index,key in enumerate(edits.crop_motion.keyframes):
         at=output_time(key.time,state)
         values.append(TimelineBlock('crop_key',index,7,at,at,'Crop'))
@@ -90,7 +93,7 @@ def snap_time(value, fps, targets=(), tolerance=0):
     return max(0,round(value*fps)/fps)
 
 
-def change_timing(state, key, start, end, media):
+def change_timing(state, key, start, end, media, mode=None, visible_block=None):
     total=duration(state)
     if not all(type(x) in (int,float) and math.isfinite(x) for x in (start,end)) or not 0<=start<end<=total+1e-8:
         raise ValueError('Keep the clip inside the output timeline.')
@@ -122,6 +125,24 @@ def change_timing(state, key, start, end, media):
         if cue.asset_id!='silence.pause' and abs(end-(cue.at+cue.length()))<1e-4:skip+=start-cue.at
         cues[index]=replace(cue,at=start,duration=end-start,source_in=skip)
         edits=replace(edits,sounds=tuple(cues))
+    elif kind=='music':
+        from .timeline_alignment import music_end
+        music=edits.music
+        endpoint=music_end(state)
+        limit=endpoint if endpoint is not None else 86400
+        block=visible_block or next(b for b in blocks(state) if b.key==key)
+        pieces=music.segments if music.segments is not None else ((0.,block.end),)
+        actual_mode=mode or ('move' if abs((end-start)-(block.end-block.start))<1e-6 else 'left' if abs(end-block.end)<1e-6 else 'right')
+        edits=replace(edits,music=replace(music,segments=positioned_segments(pieces,index,start,end,actual_mode,limit)))
+    elif kind=='narration':
+        cue=edits.narration;length=cue.validate()
+        block=visible_block or next(b for b in blocks(state) if b.key==key)
+        pieces=cue.segments if cue.segments is not None else ((0.,length),)
+        # Convert the legacy cue-relative destination to project time;
+        # the source offset remains relative to the original WAV.
+        pieces=tuple((a+cue.start,b+cue.start,source) for a,b,source in map(unpack,pieces))
+        actual_mode=mode or ('move' if abs((end-start)-(block.end-block.start))<1e-6 else 'left' if abs(end-block.end)<1e-6 else 'right')
+        edits=replace(edits,narration=replace(cue,start=0.,segments=positioned_segments(pieces,index,start,end,actual_mode,length)))
     else:raise ValueError('Open clip properties to adjust this item.')
     edits.validate(media)
     from .reactions import validate_cues
