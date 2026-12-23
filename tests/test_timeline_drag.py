@@ -192,6 +192,23 @@ class TimelineAlignmentPointerTests(unittest.TestCase):
         w.release(None)
         self.assertEqual(w.alignment_edges,())
 
+    def test_source_end_can_extend_beyond_current_timeline(self):
+        w=DummyTimeline()
+        w.clip_blocks=(SimpleNamespace(kind='source',key=('source',0),track=0,start=0,end=30,label='image'),)
+        y=w.TRACK_TOP+10
+        w.begin(SimpleNamespace(x=w.block_x(30),y=y))
+        w.move(SimpleNamespace(x=w.block_x(34),y=y,state=1))
+        self.assertEqual(w.changed[-1],(('source',0),0,34))
+
+    def test_long_source_body_keeps_pointer_for_reorder(self):
+        w=DummyTimeline()
+        w.clip_blocks=(SimpleNamespace(kind='source',key=('source',0),track=0,start=0,end=20,label='video'),
+                       SimpleNamespace(kind='source',key=('source',1),track=0,start=20,end=30,label='image'))
+        y=w.TRACK_TOP+10
+        w.begin(SimpleNamespace(x=w.block_x(5),y=y))
+        w.move(SimpleNamespace(x=w.block_x(28),y=y))
+        self.assertEqual(w.changed[-1],(('source',0),23,43))
+
     def test_top_trim_snaps_to_source_clock_target(self):
         from editor.timeline_alignment import Edge
         w=DummyTimeline()

@@ -65,9 +65,9 @@ class Timeline(tk.Canvas):
     def block_x(self, seconds):
         return 14 + (seconds-self.view_start) / self.visible_span() * max(1, self.winfo_width()-28)
 
-    def block_seconds(self, x):
-        return max(0, min(self.output_duration,
-                   self.view_start+(x-14)/max(1,self.winfo_width()-28)*self.visible_span()))
+    def block_seconds(self, x, clamp=True):
+        value=self.view_start+(x-14)/max(1,self.winfo_width()-28)*self.visible_span()
+        return max(0,min(self.output_duration,value)) if clamp else value
 
     def zoom_wheel(self,event):
         if not self.media or self.output_duration<=0:return
@@ -233,7 +233,17 @@ class Timeline(tk.Canvas):
         self.create_polygon(point-5, 2, point+5, 2, point, 8, fill=t.TEXT, tags='playhead-head')
         self.create_text(14, 55, text='0:00', anchor='w', fill=t.MUTED, font=(t.MONO, -11))
         self.create_text(right, 55, text=format_time(self.media.duration), anchor='e', fill=t.MUTED, font=(t.MONO, -11))
+        self.draw_output_playhead()
         self.draw_alignment()
+
+    def draw_output_playhead(self):
+        self.delete('output-playhead')
+        if not self.media or not self.output_duration:return
+        elapsed=self.cuts.source_elapsed(self.position,self.trim) if self.cuts else max(0,self.position-self.trim.start)
+        point=self.block_x(elapsed/getattr(self,'output_speed',1))
+        if 14<=point<=self.winfo_width()-14:
+            self.create_line(point,self.TRACK_TOP-4,point,self.TRACK_TOP+len(self.TRACK_LABELS)*self.TRACK_HEIGHT-2,
+                             fill=t.TEXT,width=1,tags='output-playhead')
 
     def draw_alignment(self):
         self.delete('alignment')
@@ -274,6 +284,7 @@ class Timeline(tk.Canvas):
         point=self.x(position)
         self.coords('playhead-line',point,5,point,43)
         self.coords('playhead-head',point-5,2,point+5,2,point,8)
+        self.draw_output_playhead()
 
     def release(self, _event):
         self.alignment = None
@@ -303,6 +314,10 @@ class Timeline(tk.Canvas):
                             block.start if mode=='left' else
                             block.end if mode=='right' else self.block_seconds(event.x))
             self.drag='clip'
+            if block.kind=='source':
+                self.source_click_time=self.block_seconds(event.x)
+                # Use the actual pointer for edge drags as well as body drags.
+                self.clip_drag=(block.key,mode,block.start,block.end,self.source_click_time)
             self.alignment_edges = block_edges(self.clip_blocks, block.key)
             if self.on_clip_begin:self.on_clip_begin(block.key)
             return
@@ -328,6 +343,30 @@ class Timeline(tk.Canvas):
             if self.clip_drag is None or self.on_clip_change is None:return
             key,mode,start,end,anchor=self.clip_drag
             delta=self.block_seconds(event.x)-anchor
+            if key[0]=='source':
+                # Source blocks ripple; preserve the actual pointer even when
+                # moving a long clip or extending past the project boundary.
+                minimum=max(.001,1/max(1,self.media.fps))/getattr(self,'output_speed',1)
+                if mode=='move':
+                    left=start+delta;right=end+delta
+                    self.alignment=None
+                else:
+                    delta=self.block_seconds(event.x,clamp=False)-anchor
+                    left=min(end-minimum,start+delta) if mode=='left' else start
+                    right=max(start+minimum,end+delta) if mode=='right' else end
+                    tolerance=7*self.visible_span()/max(1,self.winfo_width()-28)
+                    targets=() if getattr(event,'state',0)&1 else self.alignment_edges
+                    # Snap the moving edge, not the whole ripple clip.
+                    edge=nearest(left if mode=='left' else right,targets,tolerance,
+                                 -float('inf') if mode=='left' else left+minimum,
+                                 right-minimum if mode=='left' else float('inf'))
+                    if edge:
+                        if mode=='left':left=edge.time
+                        else:right=edge.time
+                    self.alignment=edge
+                self.on_clip_change(key,left,right)
+                self.draw_alignment()
+                return
             minimum=max(0.001,1/max(1,self.media.fps))
             if mode=='move':
                 duration=end-start

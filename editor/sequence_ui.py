@@ -12,6 +12,7 @@ from .models import format_time, parse_time
 from .sequence import SourceClip, positions, project_media, split_clip, remap_state, validate_sequence
 from .timeline_edits import TimelineBlock, output_time
 from .sequence_import import CLIP_FILE_TYPES, IMAGE_CLIP_SECONDS, import_sequence_clips
+from .sequence_timing import output_bounds, insertion_index, moved_clip, trimmed_clip
 
 
 class SequenceControls:
@@ -24,7 +25,7 @@ class SequenceControls:
         self.results=Queue()
         row=tk.Frame(parent,bg=t.BG)
         row.pack(fill='x',before=window.timeline)
-        for title,action in (('+ ADD CLIP',self.add),('SPLIT',self.split),('DUPLICATE',self.duplicate),('TRIM CLIP',self.trim),('REMOVE',self.remove)):
+        for title,action in (('+ ADD CLIP',self.add),('CUT HERE',self.split),('← EARLIER',lambda:self.move_selected(-1)),('LATER →',lambda:self.move_selected(1)),('DUPLICATE',self.duplicate),('TRIM CLIP',self.trim),('REMOVE',self.remove)):
             button=t.button(row,title,action)
             button.configure(padx=6,pady=3,font=(t.FONT,-9,'bold'))
             button.pack(side='left',padx=(0,3))
@@ -33,11 +34,12 @@ class SequenceControls:
         self.anchor_picker=ttk.Combobox(row,textvariable=self.anchor,values=('Follow clips','Project time'),state='readonly',width=13)
         self.anchor_picker.pack(side='right')
         self.anchor_picker.bind('<<ComboboxSelected>>',self.anchor_changed)
-        self.info=t.label(parent,'Drag edges to trim · pink line snaps to other tracks · Shift bypasses snap · wheel zooms',8,t.MUTED)
+        self.info=t.label(parent,'Click a clip to seek · CUT HERE splits · drag body to reorder · edges trim',8,t.MUTED)
         self.info.pack(fill='x',before=window.timeline)
         self.scroll=ttk.Scrollbar(parent,orient='horizontal',command=self.scroll_to)
         self.scroll.pack(fill='x')
         window.timeline.on_select=self.describe
+        window.timeline.bind('<Control-b>',self.cut_shortcut)
         window.workspace_actions.add_separator()
         window.workspace_actions.add_command(label='Save edit project…',command=self.save)
         window.workspace_actions.add_command(label='Open edit project…',command=self.load)
@@ -54,7 +56,7 @@ class SequenceControls:
     def selected(self):
         key=self.w.timeline.selected_key
         if key and key[0]=='source': return key[1]
-        self.w.note.configure(text='Select a video clip on the VIDEO track first.',fg=t.CYAN)
+        self.w.note.configure(text='Select an image or video on the VIDEO track first.',fg=t.CYAN)
         return None
 
     def describe(self):
@@ -72,7 +74,7 @@ class SequenceControls:
         blocks=[]
         for index,(clip,a,b) in enumerate(positions(seq)):
             left,right=output_time(a,self.w),output_time(b,self.w)
-            if right>left: blocks.append(TimelineBlock('source',index,0,left,right,clip.media.path.name))
+            if right>left: blocks.append(TimelineBlock('source',index,0,left,right,(('IMAGE · ' if clip.is_still else '')+clip.media.path.name)))
         self.w.timeline.clip_blocks=existing+tuple(blocks)
         timeline=self.w.timeline
         timeline.view_start=max(0,min(timeline.view_start,max(0,timeline.output_duration-timeline.visible_span())))
@@ -157,7 +159,7 @@ class SequenceControls:
         w.position=min(w.position,media.duration)
         w.token+=1
 
-    def change(self,new,origins=None,message='Timeline updated.'):
+    def change(self,new,origins=None,message='Timeline updated.',selected_id=None):
         if not self.ready():return
         w=self.w
         try:
@@ -170,7 +172,11 @@ class SequenceControls:
             self.record(before,after)
             w.edits,w.trim,w.cuts=after.edits,after.trim,after.cuts
             self.restore_media()
-            w.timeline.selected_key=None
+            index=next((i for i,c in enumerate(new) if c.id==selected_id),None)
+            w.timeline.selected_key=('source',index) if index is not None else None
+            if index is not None:
+                _,a,b=list(positions(new))[index]
+                if not a<=w.position<b:w.position=a
             w.update_trim(w.trim)
             w.overlay_tools.refresh();w.request_frame()
             w.note.configure(text=message+' Ctrl+Z to undo. '+('Timed overlays followed the clips.' if w.edits.overlay_anchor=='clips' else 'Timed overlays kept project time.'),fg=t.CYAN)
@@ -178,12 +184,29 @@ class SequenceControls:
 
     def split(self):
         if not self.ready():return
+        try:
+            seq=self.clips()
+            index=next((i for i,(_,a,b) in enumerate(positions(seq))
+                        if a<self.w.position<b),None)
+            if index is None:
+                raise ValueError('Click inside an image or video before cutting.')
+            new,origins=split_clip(seq,index,self.w.position)
+            self.change(new,origins,'Cut at the playhead. Select either piece to remove it.',
+                        selected_id=new[index+1].id)
+        except ValueError as exc:self.w.note.configure(text=str(exc),fg=t.RED)
+
+    def cut_shortcut(self,_event=None):
+        self.split()
+        return 'break'
+
+    def move_selected(self,step):
+        if not self.ready():return
         index=self.selected()
         if index is None:return
-        try:
-            new,origins=split_clip(self.clips(),index,self.w.position)
-            self.change(new,origins,'Clip split at the playhead.')
-        except ValueError as exc:self.w.note.configure(text=str(exc),fg=t.RED)
+        seq=self.clips()
+        if not 0<=index+step<len(seq):return
+        self.change(moved_clip(seq,index,index+step),message='Clip moved.',
+                    selected_id=seq[index].id)
 
     def duplicate(self):
         if not self.ready():return
@@ -204,47 +227,72 @@ class SequenceControls:
         index=self.selected()
         if index is None:return
         seq=self.clips();clip=seq[index]
-        answer=simpledialog.askstring('Trim selected clip','Source start and end, separated by a comma:',initialvalue=f'{clip.start:.3f}, {clip.end:.3f}',parent=self.w)
+        if clip.is_still:
+            answer=simpledialog.askstring('Image duration','Image duration in seconds:',
+                                          initialvalue=f'{clip.duration:.3f}',parent=self.w)
+        else:
+            answer=simpledialog.askstring('Trim selected clip','Source start and end, separated by a comma:',initialvalue=f'{clip.start:.3f}, {clip.end:.3f}',parent=self.w)
         if not answer:return
         try:
-            a,b=(parse_time(v.strip()) for v in answer.split(','))
+            if clip.is_still:
+                a,b=clip.start,clip.start+parse_time(answer)
+            else:
+                a,b=(parse_time(v.strip()) for v in answer.split(','))
             changed=replace(clip,start=a,end=b);changed.validate()
-            self.change(seq[:index]+(changed,)+seq[index+1:],message='Clip trimmed.')
+            self.change(seq[:index]+(changed,)+seq[index+1:],message='Clip trimmed.',
+                        selected_id=clip.id)
         except ValueError as exc:self.w.note.configure(text=str(exc),fg=t.RED)
 
     def begin_drag(self,key):
         if self.ready():
-            if self.w.tool.get()=='CROP':
-                _,a,b=list(positions(self.clips()))[key[1]]
-                if not a<=self.w.position<b:
-                    self.w.seek((a+b)/2)
-            self.drag=(key,self.clips());self.pending=None;self.describe()
+            timeline=self.w.timeline
+            _,mode,start,end,anchor=timeline.clip_drag
+            self.drag=(key,self.clips(),mode,start,end,anchor)
+            self.pending=None;self.describe()
 
     def change_drag(self,key,start,end):
         if self.drag is None:return
+        _,seq,mode,old_start,old_end,anchor=self.drag
         self.pending=(start,end)
         timeline=self.w.timeline
         timeline.delete('clip-ghost')
-        timeline.create_rectangle(timeline.block_x(start),69,timeline.block_x(end),90,outline=t.CYAN,width=3,tags='clip-ghost')
+        if mode=='move':
+            bounds=output_bounds(seq,self.w.cuts,self.w.trim,self.w.edits.speed)
+            index=key[1]
+            pointer=anchor+start-old_start
+            destination=insertion_index(bounds,index,pointer)
+            others=[bound for i,bound in enumerate(bounds) if i!=index]
+            at=others[destination][0] if destination<len(others) else timeline.output_duration
+            x=timeline.block_x(at)
+            timeline.create_line(x,69,x,90,fill=t.CYAN,width=4,tags='clip-ghost')
+        else:
+            timeline.create_rectangle(timeline.block_x(start),69,timeline.block_x(end),90,
+                                      outline=t.CYAN,width=3,tags='clip-ghost')
 
     def end_drag(self):
         drag,pending=self.drag,self.pending
         self.drag=self.pending=None
-        if not drag or not pending:return
-        key,seq=drag;index=key[1]
-        clip,a,b=list(positions(seq))[index]
-        old_a,old_b=output_time(a,self.w),output_time(b,self.w)
+        if not drag:return
+        key,seq,mode,old_start,old_end,anchor=drag;index=key[1]
+        clip=seq[index]
+        timeline=self.w.timeline
+        timeline.delete('clip-ghost')
+        if not pending or (abs(pending[0]-old_start)<1e-8 and abs(pending[1]-old_end)<1e-8):
+            # Click anywhere in the actual track to place the cut/playhead.
+            self.w.seek_output_time(timeline.source_click_time)
+            return
         left,right=pending
-        if abs((right-left)-(old_b-old_a))<1e-6:
-            target=self.w.cuts.source_from_elapsed(left*self.w.edits.speed,self.w.trim)
-            others=list(seq);item=others.pop(index)
-            destination=min(len(others),sum(1 for _,x,y in positions(others) if target>(x+y)/2))
-            others.insert(destination,item)
-            self.change(tuple(others),message='Clips reordered.')
-        else:
-            start=clip.start+(left-old_a)*self.w.edits.speed
-            end=clip.end+(right-old_b)*self.w.edits.speed
-            self.change(seq[:index]+(replace(clip,start=start,end=end),)+seq[index+1:],message='Clip trimmed.')
+        try:
+            if mode=='move':
+                bounds=output_bounds(seq,self.w.cuts,self.w.trim,self.w.edits.speed)
+                destination=insertion_index(bounds,index,anchor+left-old_start)
+                new=moved_clip(seq,index,destination)
+                if new!=seq:self.change(new,message='Clips reordered.',selected_id=clip.id)
+            else:
+                new=trimmed_clip(seq,index,mode,left if mode=='left' else right,
+                                 self.w.cuts,self.w.trim,self.w.edits.speed)
+                if new!=seq:self.change(new,message='Clip trimmed.',selected_id=clip.id)
+        except ValueError as exc:self.w.note.configure(text=str(exc),fg=t.RED)
 
     def save(self):
         if not self.ready():return

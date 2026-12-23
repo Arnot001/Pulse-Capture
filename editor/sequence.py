@@ -16,10 +16,24 @@ class SourceClip:
     cutout: bool = False  # Transparent asset; flatten only for opaque Quick Edit output.
 
     framing: Crop | None = None  # Crop in normalized project-canvas coordinates.
+    still: bool | None = None  # None also recognizes legacy prepared image sources.
 
     @classmethod
-    def from_media(cls, media):
-        return cls(uuid4().hex, media, 0.0, media.duration)
+    def from_media(cls, media, *, still=None):
+        return cls(uuid4().hex, media, 0.0, media.duration, still=still)
+
+    @property
+    def is_still(self):
+        if self.still is not None:
+            return self.still
+        # Old saved projects reference the existing image preparation folder
+        # instead of recording the original image type. Only recognize the
+        # app-owned prepared-image layout, not arbitrary silent videos.
+        path=self.media.path
+        return (not self.cutout and not self.media.has_audio and
+                abs(self.media.fps-30)<.01 and path.suffix.lower()=='.mp4' and
+                path.parent.name.startswith('image-') and
+                path.parent.parent.name.casefold()=='image project sources')
 
     @property
     def duration(self):
@@ -29,6 +43,14 @@ class SourceClip:
         if not isinstance(self.id,str) or not self.id: raise ValueError('Clip needs an identifier.')
         if type(self.cutout) is not bool:raise ValueError('Invalid cutout setting.')
         self.media.validate()
+        if self.still is not None and type(self.still) is not bool:
+            raise ValueError('Invalid still-image source type.')
+        if self.is_still:
+            if self.cutout or self.media.has_audio:
+                raise ValueError('A still-image clip must use an ordinary silent image source.')
+            if not all(math.isfinite(v) for v in (self.start,self.end)) or self.duration < 1/self.media.fps-.0005:
+                raise ValueError('Keep at least one frame of the image.')
+            return
         if self.cutout and self.end > self.media.duration:
             # A few milliseconds of container rounding must not move existing
             # project captions, music or cuts. The decoder pads the final frame.

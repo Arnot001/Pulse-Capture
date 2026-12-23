@@ -63,8 +63,14 @@ def sequence_command(command, media, edits, *, still=False, source_view=False):
         # Only cutout clips can extend by container rounding; ensure a still
         # seek in that last fraction can obtain a frame for tpad to replicate.
         if clip.cutout:source=min(source,max(0,clip.media.duration-1/clip.media.fps))
+        # Still time is virtual; seek the prepared first frame even if a
+        # dragged image extends beyond the original five-second source.
+        input_length=length
+        if clip.is_still:
+            source=0
+            input_length=min(clip.media.duration,max(.1,2/clip.media.fps))
         decoder=alpha_decoder(clip.media.path) if clip.cutout and used['v'] else []
-        inputs+=['-threads','1',*decoder,'-ss',f'{source:.9f}','-t',f'{length:.9f}','-i',str(clip.media.path)]
+        inputs+=['-threads','1',*decoder,'-ss',f'{source:.9f}','-t',f'{input_length:.9f}','-i',str(clip.media.path)]
         if used['v']:
             # Normal MP4/preview is opaque. Composite the actual cutout alpha on
             # black before normal edits, rather than discarding alpha and showing

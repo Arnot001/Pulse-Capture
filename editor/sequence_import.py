@@ -39,7 +39,7 @@ def import_sequence_clips(backend, paths, image_folder):
                 raise ValueError('File is missing or unreadable.')
             source = (prepare_image(backend, file, IMAGE_CLIP_SECONDS, image_folder)
                       if ext in PHOTO_EXTENSIONS else file)
-            clips.append(SourceClip.from_media(probe_media(backend.ffprobe, source)))
+            clips.append(SourceClip.from_media(probe_media(backend.ffprobe, source), still=True if ext in PHOTO_EXTENSIONS else None))
         except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as exc:
             errors.append(f'{file.name}: unsupported or unreadable media. {exc}')
     return tuple(clips), tuple(errors)
