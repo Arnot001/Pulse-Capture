@@ -22,6 +22,9 @@ def filters(music, duration, offset=0, total=None):
     fade=fade_seconds(total)
     if music.fade_in:chain.append(f'afade=t=in:st=0:d={fade:.6f}')
     if music.fade_out:chain.append(f'afade=t=out:st={max(0,total-fade):.6f}:d={fade:.6f}')
+    if music.segments is not None:
+        from .audio_segments import gate_filters
+        chain += gate_filters(music.segments)
     if offset:chain += [f'atrim=start={offset:.9f}:end={offset+duration:.9f}','asetpts=PTS-STARTPTS']
     return chain
 

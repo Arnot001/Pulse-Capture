@@ -138,6 +138,7 @@ class MusicTools:
             trim_start=self.window.edits.music.trim_start,
             trim_end=self.window.edits.music.trim_end,
             duck_dialogue=self.window.edits.music.duck_dialogue,
+            segments=self.window.edits.music.segments,
         )
 
     def changed(self):
@@ -147,7 +148,7 @@ class MusicTools:
         try:
             music = self._state()
             if music.track != w.edits.music.track:
-                music=replace(music,trim_start=0,trim_end=None)
+                music=replace(music,trim_start=0,trim_end=None,segments=None)
             music.validate()
             w.edits = replace(w.edits, music=music)
             self.refresh()
@@ -186,7 +187,7 @@ class MusicTools:
         if not selected:
             return
         self.imported = Path(selected)
-        w.edits=replace(w.edits,music=replace(w.edits.music,trim_start=0,trim_end=None))
+        w.edits=replace(w.edits,music=replace(w.edits.music,trim_start=0,trim_end=None,segments=None))
         self.track_choice.set(IMPORT_LABEL)
         values = list(TRACKS)
         if IMPORT_LABEL not in values:

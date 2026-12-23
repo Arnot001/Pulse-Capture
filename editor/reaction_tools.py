@@ -333,7 +333,7 @@ class ReactionDialog(tk.Toplevel):
             now=self.window.cuts.source_elapsed(self.window.position,self.window.trim)/self.window.edits.speed
             end=cue.end
             if cue.kind=='gif' and not cue.loop:
-                end=min(end,cue.start+self.library.metadata(cue.asset_id,cue.kind)['duration'])
+                end=min(end,cue.start+max(0,self.library.metadata(cue.asset_id,cue.kind)['duration']-cue.source_in))
             if cue.start<=now<end:return
             # Show an entered animation rather than its transparent first frame.
             start=cue.start+min(.2,(end-cue.start)/2)
@@ -393,6 +393,8 @@ class ReactionDialog(tk.Toplevel):
             if update:
                 if not self.cues.curselection():raise ValueError('Select a timed cue to update or replace.')
                 index=self.indices[self.cues.curselection()[0]]
+                if tracks[index].asset_id==cue.asset_id:
+                    cue=replace(cue,source_in=tracks[index].source_in)
                 tracks[index]=cue
             else:
                 index=len(tracks);tracks.append(cue)

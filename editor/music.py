@@ -101,8 +101,11 @@ class Music:
     trim_start: float = 0.0
     trim_end: float | None = None
     duck_dialogue: bool = False
+    segments: tuple | None = None  # Output-clock kept pieces; None is the original full bed.
 
     def validate(self):
+        from .audio_segments import validate_segments
+        validate_segments(self.segments)
         if type(self.enabled) is not bool or type(self.loop) is not bool:
             raise ValueError('Choose valid music On/Off and Loop settings.')
         if type(self.fade_in) is not bool or type(self.fade_out) is not bool:

@@ -5,6 +5,7 @@ import math
 from .edit_history import EditSnapshot
 from .pulse_plan import timeline_positions
 from .reaction_library import ReactionLibrary
+from .audio_segments import clipped_segments, split_segments
 
 
 TRACKS=('VIDEO','MEDIA','CAPTIONS','EMOJIS / GIFS','SOUND EFFECTS','VOICE','MUSIC','MOTION')
@@ -43,18 +44,29 @@ def blocks(state, plan=None, library=None):
         if b>a:values.append(TimelineBlock('caption',index,2,a,b,cue.text.replace('\n',' / ')))
     for index,cue in enumerate(edits.media_clips):
         values.append(TimelineBlock('media',index,1,cue.start,cue.end,cue.title))
-    for index,cue in enumerate(edits.overlays):
-        values.append(TimelineBlock('overlay',index,3,cue.start,cue.end,cue.asset_id))
     library=library or ReactionLibrary()
+    for index,cue in enumerate(edits.overlays):
+        end=cue.end
+        if cue.kind=='gif' and not cue.loop:
+            end=min(end,cue.start+max(0,library.metadata(cue.asset_id,cue.kind)['duration']-cue.source_in))
+        if end>cue.start:values.append(TimelineBlock('overlay',index,3,cue.start,end,cue.asset_id))
     for index,cue in enumerate(edits.commentary_clips):
         values.append(TimelineBlock('commentary',index,5,cue.start,cue.end,'🎙 '+cue.title[:32]))
     for index,cue in enumerate(edits.sounds):
         voice=getattr(cue,'track','sfx')=='voice'
         values.append(TimelineBlock('sound',index,5 if voice else 4,cue.at,min(total,cue.at+cue.length(library)),cue.asset_id))
+    if edits.narration:
+        cue=edits.narration
+        length=cue.validate()
+        for i,(a,b) in enumerate(cue.segments if cue.segments is not None else ((0.,length),)):
+            if min(total,cue.start+b)>cue.start+a:
+                values.append(TimelineBlock('narration',i,5,cue.start+a,min(total,cue.start+b),'Narration'))
     if edits.music.enabled:
         from .timeline_alignment import music_end
         endpoint=music_end(state)
-        values.append(TimelineBlock('music',0,6,0,total if endpoint is None else min(total,endpoint),edits.music.track))
+        stop=total if endpoint is None else min(total,endpoint)
+        for i,(a,b) in enumerate(edits.music.segments if edits.music.segments is not None else ((0.,stop),)):
+            if min(stop,b)>a:values.append(TimelineBlock('music',i,6,a,min(stop,b),edits.music.track))
     for index,key in enumerate(edits.crop_motion.keyframes):
         at=output_time(key.time,state)
         values.append(TimelineBlock('crop_key',index,7,at,at,'Crop'))
@@ -91,8 +103,10 @@ def change_timing(state, key, start, end, media):
         cues=list(edits.overlays);cues[index]=replace(cues[index],start=start,end=end)
         edits=replace(edits,overlays=tuple(cues))
     elif kind=='media':
-        cues=list(edits.media_clips)
-        cues[index]=replace(cues[index],start=start,end=end)
+        cues=list(edits.media_clips);cue=cues[index]
+        skip=cue.source_in
+        if cue.kind=='video' and abs(end-cue.end)<1e-4:skip+=start-cue.start
+        cues[index]=replace(cue,start=start,end=end,source_in=skip)
         from .imported_media import validate_clips
         validate_clips(cues,total)
         edits=replace(edits,media_clips=tuple(cues))
@@ -104,13 +118,64 @@ def change_timing(state, key, start, end, media):
         edits=replace(edits,commentary_clips=tuple(cues))
     elif kind=='sound':
         cues=list(edits.sounds);cue=cues[index]
-        cues[index]=replace(cue,at=start,duration=end-start)
+        skip=cue.source_in
+        if cue.asset_id!='silence.pause' and abs(end-(cue.at+cue.length()))<1e-4:skip+=start-cue.at
+        cues[index]=replace(cue,at=start,duration=end-start,source_in=skip)
         edits=replace(edits,sounds=tuple(cues))
     else:raise ValueError('Open clip properties to adjust this item.')
     edits.validate(media)
     from .reactions import validate_cues
     validate_cues(edits.sounds,edits.overlays,total)
     return replace(state,edits=edits)
+
+
+SPLITTABLE = frozenset(('caption','overlay','media','commentary','sound','music','narration'))
+
+def split_timed_block(state, key, at, media, visible_block=None):
+    """Cut the chosen track only; keep source offsets after the cut."""
+    kind,index=key;edits=state.edits
+    if kind not in SPLITTABLE:
+        raise ValueError('Choose a timed audio, caption or overlay clip to cut.')
+    block=visible_block or next((b for b in blocks(state) if b.key==key),None)
+    if not block or not block.start+.01-1e-8<=at<=block.end-.01+1e-8:
+        raise ValueError('Click inside the selected timeline clip before cutting.')
+    def divided(items,left,right):
+        return items[:index]+(left,right)+items[index+1:]
+    if kind=='caption':
+        cues=edits.text.captions;cue=cues[index];cut=source_time(at,state)
+        edits=replace(edits,text=replace(edits.text,captions=divided(cues,replace(cue,end=cut),replace(cue,start=cut))))
+    elif kind=='media':
+        cues=edits.media_clips;cue=cues[index]
+        skip=cue.source_in+(at-cue.start) if cue.kind=='video' else 0.
+        edits=replace(edits,media_clips=divided(cues,replace(cue,end=at),replace(cue,start=at,source_in=skip)))
+    elif kind=='overlay':
+        cues=edits.overlays;cue=cues[index]
+        skip=cue.source_in+(at-cue.start) if cue.kind=='gif' else 0.
+        edits=replace(edits,overlays=divided(cues,replace(cue,end=at),replace(cue,start=at,source_in=skip)))
+    elif kind=='commentary':
+        from .commentary import split_clip
+        cues=edits.commentary_clips;left,right=split_clip(cues[index],at)
+        edits=replace(edits,commentary_clips=divided(cues,replace(left,fade_out=0.),replace(right,fade_in=0.)))
+    elif kind=='sound':
+        cues=edits.sounds;cue=cues[index];length=cue.length()
+        span=at-cue.at
+        left=replace(cue,duration=span,fade_out=0.)
+        right=replace(cue,at=at,duration=length-span,fade_in=0.,
+                      source_in=cue.source_in+span if cue.asset_id!='silence.pause' else 0.)
+        edits=replace(edits,sounds=divided(cues,left,right))
+    elif kind=='music':
+        segments=edits.music.segments
+        if segments is None:segments=((0.,block.end),)
+        edits=replace(edits,music=replace(edits.music,segments=split_segments(segments,index,at)))
+    elif kind=='narration':
+        cue=edits.narration;segments=cue.segments if cue.segments is not None else ((0.,cue.validate()),)
+        edits=replace(edits,narration=replace(cue,segments=split_segments(segments,index,at-cue.start)))
+    edits.validate(media)
+    from .reactions import validate_cues
+    from .commentary import validate_commentary
+    validate_cues(edits.sounds,edits.overlays,duration(state))
+    validate_commentary(edits.commentary_clips,duration(state))
+    return replace(state,edits=edits),(kind,index+1)
 
 
 def remove_blocks(state, keys, media):
@@ -129,12 +194,22 @@ def remove_blocks(state, keys, media):
                | {('commentary', i) for i in range(len(edits.commentary_clips))}
                | {('crop_key', i) for i in range(len(edits.crop_motion.keyframes))})
     if edits.music.enabled:
-        allowed.add(('music', 0))
+        allowed.update(('music',i) for i in range(len(edits.music.segments) if edits.music.segments is not None else 1))
+    if edits.narration:
+        allowed.update(('narration',i) for i in range(len(edits.narration.segments) if edits.narration.segments is not None else 1))
     if edits.zoom.enabled:
         allowed.add(('zoom', 0))
     if not keys or not keys.issubset(allowed):
         raise ValueError('Select an editable timeline item to delete. Original video is protected.')
 
+    music=edits.music
+    if any(k[0]=='music' for k in keys):
+        kept=tuple(c for i,c in enumerate(music.segments or ()) if ('music',i) not in keys)
+        music=replace(music,segments=kept if kept else None,enabled=bool(kept))
+    narration=edits.narration
+    if narration and any(k[0]=='narration' for k in keys):
+        kept=tuple(c for i,c in enumerate(narration.segments or ()) if ('narration',i) not in keys)
+        narration=replace(narration,segments=kept) if kept else None
     edits = replace(
         edits,
         text=replace(edits.text, captions=tuple(
@@ -146,7 +221,7 @@ def remove_blocks(state, keys, media):
         media_clips=tuple(c for i, c in enumerate(edits.media_clips) if ('media', i) not in keys),
         crop_motion=replace(edits.crop_motion, keyframes=tuple(
             c for i, c in enumerate(edits.crop_motion.keyframes) if ('crop_key', i) not in keys)),
-        music=(replace(edits.music, enabled=False) if ('music', 0) in keys else edits.music),
+        music=music,narration=narration,
         zoom=(replace(edits.zoom, enabled=False) if ('zoom', 0) in keys else edits.zoom),
     )
     edits.validate(media)

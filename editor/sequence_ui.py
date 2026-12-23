@@ -10,7 +10,7 @@ from ui import theme as t
 from .edit_history import EditSnapshot, EditHistory
 from .models import format_time, parse_time
 from .sequence import SourceClip, positions, project_media, split_clip, remap_state, validate_sequence
-from .timeline_edits import TimelineBlock, output_time
+from .timeline_edits import TimelineBlock, output_time, SPLITTABLE, split_timed_block
 from .sequence_import import CLIP_FILE_TYPES, IMAGE_CLIP_SECONDS, import_sequence_clips
 from .sequence_timing import output_bounds, insertion_index, moved_clip, trimmed_clip
 
@@ -34,11 +34,12 @@ class SequenceControls:
         self.anchor_picker=ttk.Combobox(row,textvariable=self.anchor,values=('Follow clips','Project time'),state='readonly',width=13)
         self.anchor_picker.pack(side='right')
         self.anchor_picker.bind('<<ComboboxSelected>>',self.anchor_changed)
-        self.info=t.label(parent,'Click a clip to seek · CUT HERE splits · drag body to reorder · edges trim',8,t.MUTED)
+        self.info=t.label(parent,'Click any timed clip · CUT HERE or Ctrl+B · Delete removes selected piece',8,t.MUTED)
         self.info.pack(fill='x',before=window.timeline)
         self.scroll=ttk.Scrollbar(parent,orient='horizontal',command=self.scroll_to)
         self.scroll.pack(fill='x')
         window.timeline.on_select=self.describe
+        window.timeline.on_cut=self.split
         window.timeline.bind('<Control-b>',self.cut_shortcut)
         window.workspace_actions.add_separator()
         window.workspace_actions.add_command(label='Save edit project…',command=self.save)
@@ -185,6 +186,25 @@ class SequenceControls:
     def split(self):
         if not self.ready():return
         try:
+            w=self.w
+            key=w.timeline.selected_key if hasattr(w,'timeline') else None
+            if key and key[0] in SPLITTABLE:
+                before=EditSnapshot(w.trim,w.cuts,w.edits)
+                block=next((b for b in w.timeline.clip_blocks if b.key==key),None)
+                after,selected=split_timed_block(before,key,output_time(w.position,w),w.media,block)
+                w.stop_play()
+                self.record(before,after)
+                w.edits=after.edits
+                w.timeline.selected_key=selected
+                w.update_timeline()
+                w.overlay_tools.sync_text();w.overlay_tools.refresh()
+                w.music_tools.sync();w.music_tools.refresh()
+                if w.media_dialog and not w.media_dialog.closed:w.media_dialog.refresh()
+                w.request_frame()
+                w.note.configure(text='Clip cut at playhead. Select a piece to delete it. Ctrl+Z to undo.',fg=t.CYAN)
+                return
+            if key and key[0]!='source':
+                raise ValueError('Select a timed clip to cut, or click the VIDEO track.')
             seq=self.clips()
             index=next((i for i,(_,a,b) in enumerate(positions(seq))
                         if a<self.w.position<b),None)
@@ -217,6 +237,10 @@ class SequenceControls:
 
     def remove(self):
         if not self.ready():return
+        key=self.w.timeline.selected_key
+        if key and key[0]!='source':
+            self.w.delete_timeline_item(key)
+            return
         index=self.selected()
         if index is None:return
         seq=self.clips()

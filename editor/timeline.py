@@ -9,7 +9,7 @@ class Timeline(tk.Canvas):
     """Source-clock trim row and output-clock draggable visual/audio tracks."""
 
     MOVEABLE = frozenset(('source', 'caption', 'overlay', 'sound', 'media', 'commentary'))
-    DELETABLE = frozenset(('source', 'caption', 'overlay', 'sound', 'media', 'commentary', 'music', 'crop_key', 'zoom'))
+    DELETABLE = frozenset(('source', 'caption', 'overlay', 'sound', 'media', 'commentary', 'music', 'narration', 'crop_key', 'zoom'))
     TRACK_TOP = 68
     TRACK_HEIGHT = 24
     TRACK_LABELS = ('VIDEO', 'MEDIA', 'CAPTIONS', 'EMOJIS / GIFS', 'SFX', 'VOICE', 'MUSIC', 'MOTION')
@@ -24,6 +24,7 @@ class Timeline(tk.Canvas):
         self.on_clip_delete = on_clip_delete
         self.selected_key = None
         self._delete_menu = tk.Menu(self, tearoff=0)
+        self._delete_menu.add_command(label='Cut here', command=self.cut_selected)
         self._delete_menu.add_command(label='Delete from timeline', command=self.delete_selected)
         self.clip_blocks = ()
         self.output_duration = 0.0
@@ -130,12 +131,18 @@ class Timeline(tk.Canvas):
         if block is None:
             return 'break'
         self.selected_key = block.key
+        if hasattr(self,'on_output_seek'):self.on_output_seek(self.block_seconds(event.x))
         self.focus_set()
         self.draw()
         try:
             self._delete_menu.tk_popup(event.x_root, event.y_root)
         finally:
             self._delete_menu.grab_release()
+        return 'break'
+
+    def cut_selected(self):
+        if self.enabled and getattr(self,'on_cut',None):
+            self.on_cut()
         return 'break'
 
     def delete_selected(self, _event=None):
@@ -290,9 +297,12 @@ class Timeline(tk.Canvas):
         self.alignment = None
         self.alignment_edges = ()
         if self.clip_drag is not None:
+            key=self.clip_drag[0]
             self.clip_drag = None
             if self.on_clip_end:
                 self.on_clip_end()
+            if key[0]!='source' and not getattr(self,'clip_moved',False) and hasattr(self,'on_output_seek'):
+                self.on_output_seek(self.clip_click_time)
         self.drag = None
         self.draw()
 
@@ -314,6 +324,8 @@ class Timeline(tk.Canvas):
                             block.start if mode=='left' else
                             block.end if mode=='right' else self.block_seconds(event.x))
             self.drag='clip'
+            self.clip_moved=False
+            self.clip_click_time=self.block_seconds(event.x)
             if block.kind=='source':
                 self.source_click_time=self.block_seconds(event.x)
                 # Use the actual pointer for edge drags as well as body drags.
@@ -322,7 +334,8 @@ class Timeline(tk.Canvas):
             if self.on_clip_begin:self.on_clip_begin(block.key)
             return
         if selected is not None:
-            # Non-movable items (music/zoom/crop keys) can be selected and deleted.
+            # Audio beds and other non-movable items also seek on click.
+            if hasattr(self,'on_output_seek'):self.on_output_seek(self.block_seconds(event.x))
             return
         if event.y >= self.TRACK_TOP:
             # Clicking an empty track seeks on the output clock.
@@ -342,6 +355,7 @@ class Timeline(tk.Canvas):
         if self.drag=='clip':
             if self.clip_drag is None or self.on_clip_change is None:return
             key,mode,start,end,anchor=self.clip_drag
+            self.clip_moved=True
             delta=self.block_seconds(event.x)-anchor
             if key[0]=='source':
                 # Source blocks ripple; preserve the actual pointer even when

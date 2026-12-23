@@ -18,11 +18,12 @@ class SoundCue:
     duration: float | None = None
     fade_in: float = .005
     fade_out: float = .03
+    source_in: float = 0.0
 
     def length(self, library=None):
         if self.asset_id == 'silence.pause':
             return self.duration if self.duration is not None else 1.8
-        length = (library or ReactionLibrary()).metadata(self.asset_id, 'sfx')['duration']
+        length = max(0.,(library or ReactionLibrary()).metadata(self.asset_id, 'sfx')['duration']-self.source_in)
         return length if self.duration is None else min(length, self.duration)
 
     def validate(self, total=None):
@@ -34,7 +35,8 @@ class SoundCue:
         if self.duration is not None:
             if type(self.duration) not in (int, float) or not math.isfinite(self.duration) or self.duration < .01:
                 raise ValueError('Sound duration: use a finite number of at least 0.01 seconds.')
-        self.length()
+        finite(self.source_in,0,86400,'Sound source offset')
+        if self.length()<.01-1e-8:raise ValueError('Sound selection is outside the audio file.')
         if self.asset_id.startswith('import.'):
             ReactionLibrary().resolve(self.asset_id,'sfx')
         if total is not None and self.at >= total:
@@ -60,6 +62,7 @@ class VisualCue:
     x: float | None = None
     y: float | None = None
     zone: str = 'canvas'
+    source_in: float = 0.0
 
     def validate(self, total=None):
         if self.kind not in ('emoji', 'gif'):
@@ -68,6 +71,7 @@ class VisualCue:
         ReactionLibrary().resolve(self.asset_id, self.kind)
         if self.zone not in ('canvas','top','bottom'):
             raise ValueError('Overlay zone must be canvas, top or bottom.')
+        finite(self.source_in,0,86400,'Overlay source offset')
         finite(self.start, 0, 86400, 'Overlay start')
         finite(self.end, .01, 86400, 'Overlay end')
         if self.end <= self.start or (total is not None and self.end > total+.00001):
@@ -113,11 +117,15 @@ def add_sounds(args, graph, input_label, sounds, duration, offset=0):
         args += ['-i', str(library.resolve(cue.asset_id, 'sfx'))]
         label = f'sfx{i}'
         skipped = max(0, offset-cue.at)
-        graph.append(f'[{next_input}:a]aresample=48000,asetpts=PTS-STARTPTS,atrim=duration={length:.9f},'
-                     f'volume={cue.volume:g},afade=t=in:d={min(cue.fade_in,length/2):.9f},'
-                     f'afade=t=out:st={max(0,length-cue.fade_out):.9f}:d={min(cue.fade_out,length):.9f},'
-                     f'atrim=start={skipped:.9f},asetpts=PTS-STARTPTS,'
-                     f'adelay={round(start*48000)}S:all=1[{label}]')
+        chain=['aresample=48000','asetpts=PTS-STARTPTS']
+        if cue.source_in:
+            chain += [f'atrim=start={cue.source_in:.9f}:duration={length:.9f}','asetpts=PTS-STARTPTS']
+        else:chain.append(f'atrim=duration={length:.9f}')
+        chain.append(f'volume={cue.volume:g}')
+        if cue.fade_in:chain.append(f'afade=t=in:d={min(cue.fade_in,length/2):.9f}')
+        if cue.fade_out:chain.append(f'afade=t=out:st={max(0,length-cue.fade_out):.9f}:d={min(cue.fade_out,length):.9f}')
+        chain += [f'atrim=start={skipped:.9f}','asetpts=PTS-STARTPTS',f'adelay={round(start*48000)}S:all=1']
+        graph.append(f'[{next_input}:a]'+','.join(chain)+f'[{label}]')
         next_input += 1
         labels.append(label)
     gain = '1'
@@ -143,8 +151,8 @@ def add_visuals(args, graph, input_label, overlays, width, height, sample_time=N
             continue
         item = library.metadata(cue.asset_id, cue.kind)
         if cue.kind == 'gif' and not cue.loop:
-            end = min(cue.end, cue.start+item['duration'])
-            if sample_time is not None and sample_time >= end:
+            end = min(cue.end, cue.start+max(0,item['duration']-cue.source_in))
+            if end<=cue.start or (sample_time is not None and sample_time >= end):
                 continue
         else:
             end = cue.end
@@ -156,8 +164,9 @@ def add_visuals(args, graph, input_label, overlays, width, height, sample_time=N
             if cue.loop:
                 args += ['-stream_loop', '-1']
         elapsed = (sample_time-cue.start) if sample_time is not None else 0
-        if sample_time is not None and cue.kind == 'gif':
-            args += ['-ss', f'{elapsed % item["duration"] if cue.loop else elapsed:.9f}']
+        if cue.kind == 'gif' and (sample_time is not None or cue.source_in):
+            seek=cue.source_in+elapsed
+            args += ['-ss', f'{seek % item["duration"] if cue.loop else seek:.9f}']
         args += ['-i', str(library.resolve(cue.asset_id, cue.kind))]
         from .comedy_layout import overlay_region, overlay_size
         region = overlay_region(cue,bands,width,height)

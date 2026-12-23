@@ -173,7 +173,7 @@ def remap_state(state, old, new, origins=None):
         for cue in cues:
             for a,b,offset in output_intervals(cue.start,cue.end):
                 changes=dict(start=a,end=b)
-                if hasattr(cue,'source_in'): changes['source_in']=cue.source_in+offset
+                if hasattr(cue,'source_in') and getattr(cue,'kind',None) not in ('photo','emoji'): changes['source_in']=cue.source_in+offset
                 result.append(replace(cue,**changes))
         return tuple(result)
 
@@ -181,8 +181,9 @@ def remap_state(state, old, new, origins=None):
     for cue in edits.sounds:
         length=cue.duration if cue.duration is not None else cue.length()
         for a,b,offset in output_intervals(cue.at,cue.at+length):
-            # SoundCue has no source-in: keep the trigger and truncate its tail.
-            if offset<1e-8: sounds.append(replace(cue,at=a,duration=b-a))
+            if b-a>=.01-1e-8:
+                skip=cue.source_in+offset if cue.asset_id!='silence.pause' else 0.
+                sounds.append(replace(cue,at=a,duration=b-a,source_in=skip))
     keys=[]
     for key in edits.crop_motion.keyframes:
         mapped=source_intervals(key.time,key.time+1e-7)

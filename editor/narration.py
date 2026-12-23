@@ -12,6 +12,7 @@ class Narration:
     start: float = 0.0
     volume: float = 1.0
     background_gain: float = 0.35
+    segments: tuple | None = None  # Kept offsets within the original WAV.
 
     def validate(self, duration=None):
         path = Path(self.file).resolve()
@@ -19,6 +20,8 @@ class Narration:
         if path.parent != root or path.suffix.lower() != ".wav" or not path.is_file():
             raise ValueError("Narration must be a saved WAV from the Pulse voiceover library.")
         length = valid_wav(path)
+        from .audio_segments import validate_segments
+        validate_segments(self.segments,length)
         if any(type(v) not in (float, int) or not math.isfinite(v) for v in
                (self.start, self.volume, self.background_gain)):
             raise ValueError("Narration settings must be finite numbers.")
@@ -41,16 +44,26 @@ def add_narration(inputs, graph, base_label, cue, duration, offset=0.0):
     remaining = min(cue.start + length, duration + offset) - max(cue.start, offset)
     skipped = max(0., offset - cue.start)
     delay = max(0., cue.start - offset)
+    if cue.segments is not None:
+        kept=tuple((max(a,skipped)-skipped+delay,min(b,skipped+remaining)-skipped+delay)
+                   for a,b in cue.segments if min(b,skipped+remaining)>max(a,skipped))
+        if not kept:return base_label
+        from .audio_segments import gate_filters, interval_expr
+        gate=','.join(gate_filters(cue.segments,skipped))+','
+        duck=interval_expr(kept)
+    else:
+        gate=''
+        duck=f'between(t,{delay:.9f},{delay+remaining:.9f})'
     index = inputs.count("-i")
     inputs.extend(["-i", str(Path(cue.file).resolve())])
     graph.append(
         f"[{index}:a:0]aresample=48000,atrim=start={skipped:.9f}:"
         f"end={skipped+remaining:.9f},asetpts=PTS-STARTPTS,"
-        f"volume={cue.volume:g},adelay={round(delay*48000)}S:all=1[narrationtrack]"
+        f"{gate}volume={cue.volume:g},adelay={round(delay*48000)}S:all=1[narrationtrack]"
     )
     if base_label:
         graph.append(f"[{base_label}]aresample=48000,"
-                     f"volume='if(between(t,{delay:.9f},{delay+remaining:.9f}),"
+                     f"volume='if({duck},"
                      f"{cue.background_gain:g},1)':eval=frame,"
                      f"apad,atrim=duration={duration:.9f}[narrationbed]")
     else:
