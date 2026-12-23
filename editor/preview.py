@@ -80,7 +80,7 @@ def preview_command(ffmpeg, media, position, width, height, edits=None, source_v
         else:
             args += ['-map', '0:v:0', '-vf', filters + ',' + scale]
     from .sequence_ffmpeg import sequence_command
-    return sequence_command(args + ['-frames:v', '1', '-an', '-c:v', 'ppm', '-f', 'image2pipe', 'pipe:1'], media, edits, still=True)
+    return sequence_command(args + ['-frames:v', '1', '-an', '-c:v', 'ppm', '-f', 'image2pipe', 'pipe:1'], media, edits, still=True, source_view=source_view)
 
 
 class Preview:

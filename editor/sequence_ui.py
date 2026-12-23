@@ -213,7 +213,12 @@ class SequenceControls:
         except ValueError as exc:self.w.note.configure(text=str(exc),fg=t.RED)
 
     def begin_drag(self,key):
-        if self.ready():self.drag=(key,self.clips());self.pending=None;self.describe()
+        if self.ready():
+            if self.w.tool.get()=='CROP':
+                _,a,b=list(positions(self.clips()))[key[1]]
+                if not a<=self.w.position<b:
+                    self.w.seek((a+b)/2)
+            self.drag=(key,self.clips());self.pending=None;self.describe()
 
     def change_drag(self,key,start,end):
         if self.drag is None:return

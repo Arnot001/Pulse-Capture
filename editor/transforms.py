@@ -153,6 +153,20 @@ class EditOptions:
         if self.sequence:
             from .sequence import validate_sequence
             validate_sequence(self.sequence)
+        if any(c.framing is not None for c in self.sequence):
+            if not isinstance(self.crop,Crop):
+                raise ValueError('Choose a crop format for individual clip framing.')
+            if self.crop_motion.keyframes:
+                raise ValueError('Clear moving crop keys before editing individual clip framing.')
+            if self.privacy.masks:
+                raise ValueError('Privacy masks cannot safely follow independent clip framing.')
+            for clip in self.sequence:
+                if clip.framing is not None:
+                    if not isinstance(clip.framing, Crop):
+                        raise ValueError('Invalid clip framing.')
+                    clip.framing.validate(media)
+                    if clip.framing.width*self.crop.height != clip.framing.height*self.crop.width:
+                        raise ValueError('Keep the clip crop at the selected aspect ratio.')
         if self.overlay_anchor not in ('clips','project'):
             raise ValueError('Choose clip-attached or project-time overlays.')
         from .reactions import validate_cues
@@ -239,7 +253,8 @@ class EditOptions:
         if self.comedy_bands and preset != FULL_FRAME_FORMAT and any(c.zone!='canvas' for c in self.overlays):
             raise ValueError('Move band overlays to Canvas before changing away from Comedy Layout.')
         return replace(self, preset=preset, crop=centered_crop(media, preset), crop_motion=CropMotion(),
-                       comedy_bands=self.comedy_bands if preset==FULL_FRAME_FORMAT else None)
+                       comedy_bands=self.comedy_bands if preset==FULL_FRAME_FORMAT else None,
+                       sequence=tuple(replace(c,framing=None) for c in self.sequence))
 
     def bands(self, media):
         if self.comedy_bands is None:
@@ -250,7 +265,25 @@ class EditOptions:
     def crop_at(self, media, source_time):
         """Preview and source-coordinate editing share one sampled crop."""
         self.validate(media)
+        if self.sequence:
+            from .sequence import locate
+            clip,_=locate(self.sequence,source_time)
+            if clip.framing is not None:
+                return clip.framing
         return self.crop_motion.sample(media, self.crop, source_time)
+
+    @property
+    def independently_framed(self):
+        return any(c.framing is not None for c in self.sequence)
+
+    def with_clip_crop(self, media, source_time, crop):
+        """Edit only the clip containing the playhead, retaining the output canvas."""
+        from .sequence import locate
+        clip,_=locate(self.sequence,source_time)
+        proposed=replace(self,sequence=tuple(replace(c,framing=crop) if c.id==clip.id else c
+                                              for c in self.sequence))
+        proposed.validate(media)
+        return proposed
 
     def output_size(self, media):
         self.validate(media)

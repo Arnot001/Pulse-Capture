@@ -724,9 +724,13 @@ class EditorWindow(tk.Toplevel):
         count = len(self.edits.crop_motion.keyframes)
         shorts = self.edits.preset == SHORTS_FORMAT
         for button in self.crop_key_buttons:
-            button.configure(state='normal' if shorts and not self.exporter.busy and
+            button.configure(state='normal' if shorts and not self.edits.independently_framed and not self.exporter.busy and
                              not self.closing else 'disabled')
-        if shorts:
+        if self.edits.privacy.masks and not self.edits.independently_framed:
+            message='Shared crop is retained while source privacy masks are active.'
+        elif (len(self.edits.sequence)>1 or self.edits.independently_framed) and self.edits.crop and not count:
+            message='Frame the clip at the playhead. Drag inside to move; drag corners to zoom.'
+        elif shorts:
             message = (f'{count} crop key(s) · Drag inside to move; drag corners to resize all keys. '
                        'Motion follows the saved positions.'
                        if count else
@@ -742,7 +746,11 @@ class EditorWindow(tk.Toplevel):
             return
         self.stop_play()
         try:
-            if self.edits.crop_motion.keyframes:
+            if (len(self.edits.sequence)>1 or self.edits.independently_framed) and not self.edits.crop_motion.keyframes and not self.edits.privacy.masks:
+                before=EditSnapshot(self.trim,self.cuts,self.edits)
+                proposed=self.edits.with_clip_crop(self.media,self.position,crop)
+                self.sequence_ui.record(before,replace(before,edits=proposed))
+            elif self.edits.crop_motion.keyframes:
                 # A resize applies to the whole clip; keyframe centres are
                 # retained, then the current playhead receives its resized crop.
                 if (crop.width, crop.height) != (self.edits.crop.width, self.edits.crop.height):
@@ -806,7 +814,7 @@ class EditorWindow(tk.Toplevel):
             self.note.configure(text=str(exc), fg=t.RED)
 
     def clear_crop_keyframes(self):
-        if not self.media or self.exporter.busy or self.edits.preset != SHORTS_FORMAT:
+        if not self.media or self.exporter.busy or self.edits.preset != SHORTS_FORMAT or self.edits.independently_framed:
             return
         self.stop_play()
         crop = self.edits.crop_at(self.media, self.position)
@@ -825,6 +833,10 @@ class EditorWindow(tk.Toplevel):
         centered = current.moved(self.media,
                                 (self.media.width-current.width)/2,
                                 (self.media.height-current.height)/2)
+        if (len(self.edits.sequence)>1 or self.edits.independently_framed) and not self.edits.crop_motion.keyframes and not self.edits.privacy.masks:
+            self.crop_changed(centered)
+            self.request_frame()
+            return
         if self.edits.crop_motion.keyframes:
             motion = self.edits.crop_motion.at(self.media, centered, self.position)
             self.edits = replace(self.edits, crop_motion=motion)

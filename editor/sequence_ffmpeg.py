@@ -10,7 +10,7 @@ from .sequence import positions, validate_sequence
 from .imported_media import alpha_decoder
 
 
-def sequence_command(command, media, edits, *, still=False):
+def sequence_command(command, media, edits, *, still=False, source_view=False):
     clips=getattr(edits,'sequence',())
     if not clips:return command
     validate_sequence(clips,True)
@@ -81,6 +81,18 @@ def sequence_command(command, media, edits, *, still=False):
                 normal.append(f'color=c=black:s={width}x{height}:r={rate}:d={length:.9f},settb=AVTB[seqmatte{index}]')
                 normal.append(f'[seqmatte{index}][{label}]overlay=shortest=1:format=yuv420,'
                               f'setsar=1,settb=AVTB,setpts=PTS-STARTPTS[seqv{index}]')
+        if used['v'] and not source_view and clip.framing is not None:
+            # Place the independently cropped/zoomed image inside the shared
+            # crop rectangle. The existing effects graph then sees the same
+            # output geometry and clocks as a legacy crop, without stretching.
+            edits.validate(media)
+            c,canvas=clip.framing,edits.crop
+            label=f'seqv{index}'
+            # Rename the normalized branch output (including alpha matte).
+            normal[-1]=normal[-1][:-len(label)-2]+f'[seqframe{index}]'
+            normal.append(f'[seqframe{index}]crop={c.width}:{c.height}:{c.x}:{c.y},'
+                          f'scale={canvas.width}:{canvas.height}:flags=lanczos,setsar=1,'
+                          f'pad={width}:{height}:{canvas.x}:{canvas.y}:color=black[{label}]')
         if used['a']:
             audio=(f'[{index}:a:0]asetpts=PTS-STARTPTS,aresample=48000:async=1:first_pts=0,'
                    'aformat=sample_fmts=fltp:channel_layouts=stereo,apad' if clip.media.has_audio else

@@ -4,6 +4,7 @@ from pathlib import Path
 from uuid import uuid4
 import math
 from .models import MediaInfo, TrimRange
+from .transforms import Crop
 
 
 @dataclass(frozen=True)
@@ -13,6 +14,8 @@ class SourceClip:
     start: float
     end: float
     cutout: bool = False  # Transparent asset; flatten only for opaque Quick Edit output.
+
+    framing: Crop | None = None  # Crop in normalized project-canvas coordinates.
 
     @classmethod
     def from_media(cls, media):
